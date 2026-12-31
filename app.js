@@ -1,6 +1,7 @@
 import { defaultPage, createPages, mm, nameOf } from './pages.js'
 import { dialogs } from './dialogs.js'
 import { tables as setupTables } from './table.js'
+import { createReader } from './reader.js'
 import { setupPictures } from './pictures.js'
 import { keyboard } from './keys.js'
 import {
@@ -462,14 +463,16 @@ const pages = createPages({
   ed,
   paper,
   scroll,
-  zoom: () => zoom,
+  zoom: () => reader.enabled ? reader.scale * 100 : zoom,
   onUpdate() {
+    reader.layout()
     pageCount()
     ruler()
     tables.draw()
     pictures.draw()
   },
 })
+const reader = createReader({ scroll, paper, pages, pageCount, getZoom: () => zoom, act })
 const pictures = setupPictures({
   ed, paper, tables, modal, dialog, popup, closePop, restore, selectRange,
   changed, toast, zoom: () => zoom / 100, pages,
@@ -541,7 +544,7 @@ function settingsMenu(anchor) {
   )
 }
 function pageCount() {
-  $('#pages').textContent = pages.currentPage() + ' / ' + pages.count + ' 쪽'
+  $('#pages').textContent = (reader.enabled ? reader.current : pages.currentPage()) + ' / ' + pages.count + ' 쪽'
 }
 function characters(values, ratio) {
   restore()
@@ -792,6 +795,7 @@ async function special(id, v) {
       get('파일').focus()
       return act('파일')
     case 'fitPage':
+      if (reader.enabled) return reader.zoom(100)
       return setZoom(
         Math.floor(
           Math.min(
@@ -918,6 +922,7 @@ async function special(id, v) {
     }
     case 'pgUp':
     case 'pgDown':
+      if (reader.enabled) return reader.go(reader.current + (id === 'pgUp' ? -1 : 1))
       scroll.scrollBy(0, ((id === 'pgUp' ? -1 : 1) * pages.pitch * zoom) / 100)
       return
     case 'go':
@@ -929,7 +934,8 @@ async function special(id, v) {
           true,
         )
       )
-        scroll.scrollTop = ((Number($('#goPage').value) - 1) * pages.pitch * zoom) / 100
+        if (reader.enabled) reader.go(Number($('#goPage').value))
+        else scroll.scrollTop = ((Number($('#goPage').value) - 1) * pages.pitch * zoom) / 100
       return
     case 'copyStyle': {
       if ((savedRange.collapsed && !tables.active()) || !formatCopy) {
@@ -1089,6 +1095,7 @@ function setMode(read) {
   const id = read ? 'read' : 'edit'
   $('#mode').innerHTML = button('mode', icon(id, 15) + labels[id] + icon('down', 14))
   $('#inputMode').textContent = read ? '읽기 전용' : '삽입'
+  if (!read) reader.close()
 }
 function load(doc, name, html, token) {
   if (bridge) bridge.postMessage(token ? 'accepted\n' + token : 'untitled')
@@ -1343,6 +1350,7 @@ function ruler() {
   }
 }
 function setZoom(v) {
+  if (reader.enabled) return reader.zoom(v === 'fit' ? 100 : +v)
   fit = v === 'fit'
   zoom = Math.max(
     30,
@@ -1361,7 +1369,9 @@ function setZoom(v) {
   stats()
 }
 $('#slider').oninput = (e) => setZoom(e.target.value)
-new ResizeObserver(() => (fit ? setZoom('fit') : ruler())).observe(scroll)
+new ResizeObserver(() => {
+  if (!reader.enabled) fit ? setZoom('fit') : ruler()
+}).observe(scroll)
 new ResizeObserver(ruler).observe(paper)
 scroll.onscroll = () => {
   const y = paper.getBoundingClientRect()
@@ -1474,7 +1484,8 @@ function findText(dir = 1) {
   idx = idx < 0 ? 0 : (idx + dir + hits.length) % hits.length
   const active = document.activeElement
   selectRange(hits[idx])
-  hits[idx].startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'instant' })
+  if (reader.enabled) reader.reveal(hits[idx])
+  else hits[idx].startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'instant' })
   $('#matches').textContent = idx + 1 + ' / ' + hits.length
   if (active.matches('#find input')) active.focus({ preventScroll: true })
   return hits
@@ -1641,6 +1652,8 @@ async function act(id, anchor = get(id), v) {
     case 'edit':
     case 'read':
       setMode(id === 'read')
+      if (id === 'read') reader.open()
+      else ed.focus({ preventScroll: true })
       break
     case 'all': {
       const r = document.createRange()
@@ -1752,7 +1765,7 @@ async function act(id, anchor = get(id), v) {
       break
     case 'minus':
     case 'plus':
-      setZoom(zoom + (id === 'minus' ? -10 : 10))
+      setZoom((reader.enabled ? reader.percent : zoom) + (id === 'minus' ? -10 : 10))
       break
     case 'zoom':
     case 'fit':
