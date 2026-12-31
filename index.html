@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>세종대왕</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 34" width="28" height="31" fill="none" aria-hidden="true"><path fill="white" d="M4 5Q4 2 7 2H20L28 10V29Q28 32 25 32H7Q4 32 4 29Z"/><path fill="#9bdcff" d="M20 2V8Q20 10 22 10H28Z"/><path fill="#1063d3" d="M8 14l4 3 4-6 4 6 4-3-2 9H10zm2 11h12v2H10z"/></svg>세종대왕</div>
+  <div id="quick" class="row"></div>
+  <button id="filename" data-act="rename"><span></span><i data-icon="down"></i></button>
+  <div id="tools" class="row"></div>
+</header>
+<nav><div id="menus" class="row"></div><div id="mode" class="row"></div></nav>
+<div id="bar"><div id="format" class="row"></div></div>
+<main>
+  <div id="stage">
+    <div id="horizontal"><div id="ruler"></div></div>
+    <div id="vertical"><div id="vrule"></div></div>
+    <div id="scroll">
+      <div id="desk">
+        <div id="paper">
+          <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
+          <article id="editor" contenteditable="true" spellcheck="false" aria-label="문서 본문" role="textbox" aria-multiline="true"></article>
+        </div>
+      </div>
+    </div>
+    <section id="find" hidden>
+      <div class="row"><input id="query" placeholder="찾을 내용" aria-label="찾을 내용"><small id="matches"></small><div id="searchButtons" class="row"></div></div>
+      <div class="row" id="replaceRow" hidden><input id="replacement" placeholder="바꿀 내용" aria-label="바꿀 내용"><button data-act="replaceOne">바꾸기</button><button data-act="replaceAll">모두 바꾸기</button></div>
+    </section>
+  </div>
+  <aside id="panel" hidden><div class="row"><b></b><button data-act="closePanel" title="닫기"><i data-icon="x"></i></button></div><div id="panelBody"></div></aside>
+  <aside id="dock"></aside>
+</main>
+<footer><div id="stat" class="row"></div><div id="zoom" class="row"></div></footer>
+<div id="popup" hidden></div><div id="toast" role="status" hidden></div>
+<input id="file" hidden type="file" accept=".hwpx">
+<dialog><div id="modal"></div><div id="actions"></div></dialog>
+<pre hidden id="licenses"><!--LICENSES--></pre>
+<script>/*SCRIPT*/</script>
+</body></html>
