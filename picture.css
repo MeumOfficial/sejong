@@ -1,0 +1,109 @@
+#editor:not(.readonly) img {
+  cursor: move;
+  touch-action: none;
+}
+#editor :is(p, div, li):has(img[style*="float: left"], img[style*="float: right"]) {
+  display: flow-root;
+}
+#pictureTools {
+  gap: 4px;
+  white-space: nowrap;
+}
+#pictureTools b {
+  font-size: 14px;
+  color: var(--blue);
+  margin: 0 12px 0 5px;
+}
+#pictureTools small {
+  padding-inline: 12px;
+  font-size: 12px;
+}
+#pictureTools button {
+  height: 32px;
+  padding-inline: 9px;
+}
+#pictureFrame {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px solid #1d70dd;
+  z-index: 2;
+}
+#pictureFrame i {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%,-50%);
+  border: 1.5px solid #1d70dd;
+  background: white;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+}
+#pictureFrame.cut {
+  outline: 2px dashed #111;
+  box-shadow: inset 0 0 0 1px white;
+}
+#pictureFrame.cut i {
+  border-radius: 0;
+  border-color: white;
+  background: #111;
+}
+#pictureFrame output {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 10px);
+  white-space: nowrap;
+  padding: 3px 7px;
+  background: #142943;
+  color: white;
+  border-radius: 3px;
+  font-size: 12px;
+}
+#pictureForm hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 16px 0;
+}
+#pictureForm label {
+  gap: 7px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+#pictureForm .picSize {
+  display: flex;
+  gap: 18px;
+}
+#pictureForm .picSize label {
+  flex: 1;
+  min-width: 0;
+}
+#pictureForm input {
+  min-width: 0;
+  accent-color: var(--blue);
+}
+#pictureForm input[type=checkbox] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+#pictureForm input[type=color] {
+  max-width: 55px;
+  padding: 2px;
+}
+#pictureForm select {
+  margin-left: auto;
+  padding: 5px;
+}
+#pictureForm output {
+  width: 42px;
+  text-align: right;
+}
+@media print {
+  #pictureFrame, #pictureTools {
+    display: none !important;
+  }
+  #editor img {
+    print-color-adjust: exact;
+  }
+}

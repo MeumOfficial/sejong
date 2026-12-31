@@ -778,20 +778,144 @@ body.drag #stage:after {
   overflow: hidden;
   z-index: 1;
 }
+#editor tr:first-child > td:not([data-border-ref]) {
+  border-top: 2px solid #446a9b;
+}
 #cellOverlay div {
   position: absolute;
-  background: rgba(65, 74, 89, 0.28);
-  box-shadow: inset 0 0 0 2px #5c6879;
+  background: #000;
+  box-shadow: inset 0 0 0 1px #fff;
 }
-#cellOverlay.extend div {
-  background: rgba(228, 43, 54, 0.19);
-  box-shadow: inset 0 0 0 2px #dc2638;
+@supports (backdrop-filter: invert(1)) {
+  #cellOverlay div {
+    background: rgb(0 0 0 / 8%);
+    backdrop-filter: grayscale(1) contrast(2.5) invert(1);
+  }
+  #cellOverlay div.darkCell {
+    backdrop-filter: grayscale(1) contrast(2.5);
+  }
 }
-#cellOverlay.all div,
-#cellOverlay.row div,
-#cellOverlay.col div {
-  background: rgba(71, 84, 105, 0.24);
-  box-shadow: inset 0 0 0 1px #647186;
+body:has(#cellInspector:hover) #cellOverlay div {
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+#cellOverlay .cellFocus::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid white;
+  background: #ed2525;
+  box-shadow: 0 0 0 1px #0006;
+}
+#cellInspector {
+  position: absolute;
+  z-index: 3;
+  right: 14px;
+  top: calc(var(--ruler) + 12px);
+  width: min(248px, 85vw);
+  max-height: calc(100% - var(--ruler) - 24px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: #233044;
+  box-shadow: 0 6px 26px #172e511f, 0 1px 4px #172e5112;
+  animation: cellEnter .16s ease-out;
+}
+@keyframes cellEnter {
+  from { opacity: 0; transform: translateX(25px); }
+}
+#cellInspector strong {
+  font-size: 16px;
+}
+#cellInspector small {
+  margin: 0 auto 0 9px;
+  color: var(--blue);
+  font-size: 12px;
+}
+#cellInspector .row button {
+  font-size: 20px;
+  width: 28px;
+  margin-right: -6px;
+}
+#cellInspector fieldset {
+  padding: 0;
+  border: none;
+  margin: 16px 0;
+}
+#cellInspector legend {
+  font-weight: 600;
+  margin-bottom: 3px;
+  padding: 0;
+}
+#cellInspector label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 9px;
+}
+#cellInspector select, #cellInspector input {
+  width: 134px;
+  height: 30px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  padding: 1px 5px;
+  cursor: pointer;
+}
+#cellInspector input {
+  padding: 0 3px;
+}
+#cellInspector .strokePreview {
+  background: white;
+  border: 1px solid #dde4ed;
+  border-radius: 3px;
+  padding: 0 10px;
+  margin-top: 10px;
+  height: 29px;
+  display: grid;
+  align-items: center;
+}
+#cellInspector .swatches {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+#cellInspector .swatches button {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #71819744;
+}
+#cellInspector .swatches button:first-child {
+  background: linear-gradient(135deg,white 46%,#eb4848 47% 53%,white 54%);
+}
+#cellInspector .swatches button:hover {
+  outline: 2px solid var(--blue);
+}
+#cellInspector .done {
+  width: 100%;
+  background: #1768d1;
+  color: #fff;
+  height: 32px;
+}
+[data-theme='dark'] #cellInspector,
+[data-theme='dark'] #cellInspector select {
+  background: #252c39;
+  color: #e0e6ef;
+}
+@media (prefers-reduced-motion: reduce) {
+  #cellInspector { animation: none; }
+}
+@media print {
+  #cellInspector { display: none !important; }
 }
 #editor[data-selection] {
   caret-color: transparent;

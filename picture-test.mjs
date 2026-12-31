@@ -1,0 +1,121 @@
+import { chromium } from 'playwright-core'
+import { existsSync, readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { unzipSync, strFromU8 } from 'fflate'
+import { fileURLToPath } from 'node:url'
+
+const browser = await chromium.launch({channel:process.env.BROWSER || 'chrome'})
+try {
+  const page = await browser.newPage({ viewport:{width:1360,height:900} })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', e => { console.error(e); errors.push(e.message) })
+  page.on('dialog', d => d.accept())
+  const dist = new URL('./dist/', import.meta.url)
+  const url = new URL(existsSync(new URL('세종.html',dist)) ? '세종.html' : '세종대왕.html',dist)
+  await page.goto(url.href)
+  const click = id => page.locator('[data-act="'+id+'"]').first().click()
+  const tool = id => page.locator('#pictureTools [data-picture-action="'+id+'"]').click()
+  const img = page.locator('#editor img').first()
+  const state = () => img.evaluate(n => JSON.parse(n.dataset.picture))
+  const drag = async (dir, dx, dy) => {
+    const b = await page.locator('#pictureFrame [data-dir="'+dir+'"]').boundingBox()
+    const x = b.x+b.width/2, y = b.y+b.height/2
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+dx,y+dy,{steps:5})
+    await page.mouse.up()
+  }
+  const save = async name => {
+    const event = page.waitForEvent('download')
+    await click('save')
+    const path = fileURLToPath(new URL(name+'.hwpx',dist))
+    await (await event).saveAs(path)
+    const zip = unzipSync(readFileSync(path))
+    const xml = strFromU8(zip['Contents/section0.xml'])
+    assert.match(xml, /<hp:pic /)
+    assert.match(strFromU8(zip['Contents/content.hpf']), /href="BinData\/sejongImage1.png"/)
+    assert.deepEqual(Buffer.from(zip['BinData/sejongImage1.png']), bytes)
+    return {path, xml}
+  }
+  await click('new')
+  await page.keyboard.insertText('앞뒤')
+  await page.keyboard.press('ArrowLeft')
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width=240
+    canvas.height=120
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle='#ec6a2b'
+    ctx.fillRect(0,0,240,120)
+    ctx.fillStyle='#116dcc'
+    ctx.fillRect(0,0,60,120)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const bytes = Buffer.from(data,'base64')
+  const picker = page.waitForEvent('filechooser')
+  await click('image')
+  await (await picker).setFiles({name:'그림.png',mimeType:'image/png',buffer:bytes})
+  await img.waitFor()
+  assert.equal(await img.evaluate(i=>i.previousSibling.textContent),'앞')
+  await page.keyboard.press('Escape')
+  await img.click()
+  assert.equal(await page.locator('#pictureFrame i:visible').count(),8)
+  await drag('se',60,30)
+  assert.equal((await state()).width,300)
+  assert.equal((await state()).height,150)
+  await page.keyboard.press('Control+z')
+  assert.equal((await state()).width,240)
+  await page.keyboard.press('Control+Shift+z')
+  await img.click()
+  await tool('crop')
+  await drag('w',75,0)
+  assert.equal((await state()).left,25)
+  assert.equal((await state()).width,225)
+  await img.click({button:'right'})
+  await page.click('#popup [data-picture-action=properties]')
+  await page.uncheck('#picInline')
+  await page.selectOption('#picLayout','right')
+  await page.check('#picGray')
+  await page.check('#picShadow')
+  await page.fill('#picLine','3')
+  await page.fill('#picAlpha','45')
+  await page.click('#actions [value=yes]')
+  assert.equal((await state()).layout,'right')
+  const first = await save('picture')
+  assert.match(first.xml, /effect="GRAY_SCALE"/)
+  assert.match(first.xml, /alpha="115"/)
+  assert.match(first.xml, /<hp:shadow /)
+  assert.match(first.xml, /<hp:lineShape [^>]*width="225"/)
+  assert.match(first.xml, /<hp:imgClip [^>]*left="4500"/)
+  assert.match(first.xml, /treatAsChar="0"/)
+  await page.setInputFiles('#file',first.path)
+  await page.waitForSelector('#editor img[data-ref]')
+  const reopened = await state()
+  assert.deepEqual([reopened.width,reopened.height,reopened.left,reopened.shadow,reopened.gray,
+    reopened.layout,reopened.border,reopened.transparency],[225,150,25,true,true,'right',3,45])
+  await img.dblclick()
+  await page.check('#picInline')
+  await page.click('#actions [value=cancel]')
+  assert.equal((await state()).layout,'right')
+  await tool('reset')
+  assert.equal((await state()).width,300)
+  await tool('shadow')
+  await tool('gray')
+  const second = await save('picture-edited')
+  assert.doesNotMatch(second.xml, /<hp:shadow /)
+  assert.match(second.xml, /effect="REAL_PIC"/)
+  await img.click()
+  await page.keyboard.press('Delete')
+  assert.equal(await img.count(),0)
+  await page.keyboard.press('Control+z')
+  await img.waitFor()
+  await click('mode')
+  await page.click('#popup [data-act=read]')
+  await img.click({button:'right'})
+  assert.equal(await page.locator('#pictureTools').isVisible(),false)
+  assert.deepEqual(errors,[])
+  console.log('Picture controls and HWPX round trip PASS')
+} finally {
+  await browser.close()
+}

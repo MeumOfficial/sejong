@@ -1,6 +1,7 @@
 import { defaultPage, createPages, mm, nameOf } from './pages.js'
 import { dialogs } from './dialogs.js'
 import { tables as setupTables } from './table.js'
+import { setupPictures } from './pictures.js'
 import { keyboard } from './keys.js'
 import {
   FilePlus,
@@ -466,7 +467,12 @@ const pages = createPages({
     pageCount()
     ruler()
     tables.draw()
+    pictures.draw()
   },
+})
+const pictures = setupPictures({
+  ed, paper, tables, modal, dialog, popup, closePop, restore, selectRange,
+  changed, toast, zoom: () => zoom / 100, pages,
 })
 const forms = dialogs({
   modal,
@@ -663,6 +669,7 @@ function historyStep(redo) {
   tables.clear()
   const item = stack.pop()
   ;(redo ? previous : future).push(snapshot())
+  pictures.clear()
   ed.innerHTML = item.html
   pages.page = JSON.parse(item.page)
   pages.reflow()
@@ -1006,7 +1013,7 @@ function tableHTML(data, widths, meta = false) {
         '</tr>',
     )
     .join('')
-  return '<table style="border-top:2px solid #446a9b"><tbody>' + rows + '</tbody></table>'
+  return '<table><tbody>' + rows + '</tbody></table>'
 }
 function sample() {
   const details = tableHTML(
@@ -1074,6 +1081,7 @@ function current() {
 }
 const block = () => current().closest('p,li,td,div:not(#paper,#desk,#scroll,#stage)') || ed
 function setMode(read) {
+  pictures.clear()
   tables.clear()
   locked = read
   ed.contentEditable = String(!read)
@@ -1671,6 +1679,8 @@ async function act(id, anchor = get(id), v) {
     case 'symbol':
       cmd('insertText', v)
       break
+    case 'image':
+      return pictures.choose()
     case 'table': {
       if (
         !(await modal(
@@ -1778,7 +1788,7 @@ async function act(id, anchor = get(id), v) {
     case 'help':
       modal(
         '세종대왕 도움말',
-        '<p>F7 편집 용지　Alt+T 문단 모양　Alt+L 글자 모양<br>Ctrl+N 다음 H 머리말 / 꼬리말<br>용지의 위·아래 여백을 두 번 눌러도 됩니다.</p><p>Alt+N 새 문서　Alt+O 불러오기<br>Alt+S 저장　Alt+V 다른 이름으로 저장<br>Ctrl+Z 되돌리기　Ctrl+Shift+Z 다시 실행</p><p>기존 파일에서 Ctrl+S를 누르면 원본에 저장합니다. 사본은 Alt+V로 저장하세요.</p><p>Ctrl+N을 누른 뒤 T를 누르면 표를 만듭니다. 표 테두리나 모서리를 끌어 크기를 바꾸세요.</p><p>F5 한 번은 회색 셀 선택, 두 번은 빨간 범위 확장, 세 번은 표 전체 선택입니다. 화살표로 이동하거나 확장하고 Esc로 해제합니다. F7은 칸, F8은 줄을 선택합니다.</p><p>셀 선택 후 H와 W는 높이와 너비 맞춤, M은 합치기, S는 병합 해제, P는 크기, C는 배경입니다.</p><p>복잡한 개체나 서식은 달라질 수 있습니다. 원본은 별도로 보관하세요.</p>',
+        '<p>F7 편집 용지　Alt+T 문단 모양　Alt+L 글자 모양<br>Ctrl+N 다음 H 머리말 / 꼬리말<br>용지의 위·아래 여백을 두 번 눌러도 됩니다.</p><p>Alt+N 새 문서　Alt+O 불러오기<br>Alt+S 저장　Alt+V 다른 이름으로 저장<br>Ctrl+Z 되돌리기　Ctrl+Shift+Z 다시 실행</p><p>기존 파일에서 Ctrl+S를 누르면 원본에 저장합니다. 사본은 Alt+V로 저장하세요.</p><p>Ctrl+N을 누른 뒤 T를 누르면 표를 만듭니다. 표 테두리나 모서리를 끌어 크기를 바꾸세요.</p><p>셀을 드래그하거나 F5를 누르면 오른쪽에서 테두리와 배경을 바꿀 수 있습니다. F5 두 번은 범위 확장, 세 번은 표 전체 선택입니다. 화살표로 이동하거나 확장하고 Esc로 해제합니다. F7은 칸, F8은 줄을 선택합니다.</p><p>셀 선택 후 H와 W는 높이와 너비 맞춤, M은 합치기, S는 병합 해제, P는 크기, C는 테두리와 배경입니다.</p><p>복잡한 개체나 서식은 달라질 수 있습니다. 원본은 별도로 보관하세요.</p>',
       )
       break
     case 'about':

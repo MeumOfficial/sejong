@@ -29,7 +29,7 @@ const result = await build({
   legalComments: 'inline',
 })
 const html = txt('index.html')
-  .replace('/*STYLE*/', () => txt('app.css'))
+  .replace('/*STYLE*/', () => txt('app.css') + '\n' + txt('picture.css'))
   .replace('/*SCRIPT*/', () => result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'))
   .replace('<!--LICENSES-->', () =>
     [txt('LICENSE'), txt('NOTICE.txt')].join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
@@ -37,6 +37,10 @@ const html = txt('index.html')
 write(dist + '/세종대왕.html', html)
 const files = [
   'app.js',
+  'pictures.js',
+  'picture-format.js',
+  'picture.css',
+  'picture-test.mjs',
   'hwpx.js',
   'index.html',
   'app.css',
@@ -62,6 +66,8 @@ const files = [
   'test.mjs',
   'layout-test.mjs',
   'table.js',
+  'cell-inspector.js',
+  'cells-test.mjs',
   'pages.js',
   'dialogs.js',
   'keys.js',

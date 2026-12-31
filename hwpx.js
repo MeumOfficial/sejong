@@ -1,4 +1,6 @@
 import { defaultPage } from './pages.js'
+import { loadPicture, pictureWriter } from './picture-format.js'
+import { readBorders } from './cell-inspector.js'
 import { grid } from './table.js'
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
 import skeleton from './Skeleton.hwpx'
@@ -192,6 +194,7 @@ export function readHwpx(bytes) {
         const h = +attr(children(tc, 'cellSz')[0], 'height')
         if (h > 0 && h < 375000) cell.style.height = h / 75 + 'px'
         if (w) cell.style.width = Math.min(100, (w / width) * 100) + '%'
+        readBorders(cell, borders.get(attr(tc, 'borderFillIDRef')))
         cell.style.backgroundColor = validColor(
           attr(first(borders.get(attr(tc, 'borderFillIDRef')), 'winBrush'), 'faceColor'),
         )
@@ -232,8 +235,7 @@ export function readHwpx(bytes) {
         const img = html('img')
         img.src = URL.createObjectURL(new Blob([files[path]]))
         img.alt = '그림'
-        const width = +attr(first(x, 'sz'), 'width')
-        if (width) img.width = Math.round(width / 75)
+        loadPicture(img, x)
         return link(img, x)
       }
     }
@@ -423,10 +425,22 @@ function properties(head) {
         }
     })
   }
-  function border(color) {
-    return add('borderFills', 'borderFill', 2, color, (el) => {
-      for (const side of ['left', 'right', 'top', 'bottom'])
-        attrs(first(el, side + 'Border'), { type: 'SOLID', width: '0.12 mm', color: '#A9B6C6' })
+  function border(cell) {
+    const base = cell?.dataset.borderRef
+    const changed = cell?.dataset.border?.split(' ') || []
+    const lines = JSON.parse(cell?.dataset.edges || '{}')
+    if (cell && !base && !lines.top && cell.parentElement.rowIndex === 0)
+      lines.top = { type: 'SOLID', width: '0.6 mm', color: '#446a9b' }
+    const color = cell ? rgb(getComputedStyle(cell).backgroundColor) : 'none'
+    const paint = !base || cell.dataset.fill
+    if (!paint && !changed.length) return base
+    return add('borderFills', 'borderFill', base || 2, [color, paint, lines, changed], (el) => {
+      for (const side of ['left', 'right', 'top', 'bottom']) {
+        if (base && !changed.includes(side)) continue
+        const line = first(el, side + 'Border') || el.appendChild(make(head, side + 'Border', {}, 'hh'))
+        attrs(line, lines[side] || { type: 'SOLID', width: '0.12 mm', color: '#A9B6C6' })
+      }
+      if (!paint) return
       first(el, 'fillBrush')?.remove()
       if (color !== 'none')
         el.appendChild(make(head, 'fillBrush', {}, 'hc')).append(
@@ -454,6 +468,7 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
   const unchanged = (el) => ref(el)?.markup === el.outerHTML
   let serial = Date.now() % 1000000000
   const nextID = () => ++serial
+  const picture = pictureWriter({ files, manifest, hrefs: doc.hrefs, nextID, make, attrs })
   const sectionEls = [...editor.children].filter((x) => x.tagName === 'SECTION')
   if (
     sections.length > 1 &&
@@ -569,8 +584,8 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
             const tc = children(children(copy, 'tr')[i], 'tc')[j],
               sub = first(tc, 'subList')
             if (t.dataset.sized) attrs(children(tc, 'cellSz')[0], dimensions(cell))
-            if (cell.dataset.fill)
-              attrs(tc, { borderFillIDRef: prop.border(rgb(getComputedStyle(cell).backgroundColor)) })
+            if (cell.dataset.fill || cell.dataset.border)
+              attrs(tc, { borderFillIDRef: prop.border(cell) })
             if (unchanged(cell)) return
             sub.replaceChildren(...blocks(cell))
             attrs(tc, { dirty: 1 })
@@ -578,7 +593,7 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
         )
         return copy
       }
-      const line = prop.border('none')
+      const line = prop.border()
       const tbl = node('tbl', {
         id: nextID(),
         zOrder: 0,
@@ -623,7 +638,7 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
       rows.forEach((row, i) => {
         const tr = tbl.appendChild(node('tr'))
         ;[...row.cells].forEach((c, j) => {
-          const fill = prop.border(rgb(getComputedStyle(c).backgroundColor))
+          const fill = prop.border(c)
           const tc = tr.appendChild(
             node('tc', {
               name: '',
@@ -713,7 +728,11 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
           if (n.nextSibling) text('\n', n.parentElement)
           return
         }
-        if (n.matches('img,.object') && ref(n)) {
+        if (n.tagName === 'IMG') {
+          run(0).append(picture(n, ref(n)?.xml, xml), node('t'))
+          return
+        }
+        if (n.matches('.object') && ref(n)) {
           run(0).append(ref(n).xml.cloneNode(true))
           return
         }
