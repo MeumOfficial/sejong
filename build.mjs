@@ -44,6 +44,7 @@ const files = [
   'package.json',
   'package-lock.json',
   'README.md',
+  'README.dev.md',
   'scripts/plan.mjs',
   'scripts/plan.test.mjs',
   'scripts/publish.ps1',
