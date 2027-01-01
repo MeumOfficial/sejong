@@ -1,3 +1,5 @@
+import { cellInspector } from './cell-inspector.js'
+
 // Grid coordinates remain stable across rowSpan and colSpan.
 export function grid(t) {
   const cells = [],
@@ -80,8 +82,12 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
     g,
     drag,
     hover
+  let sweep
+  const inspector = cellInspector({ ed, changed, draw, leave, readonly })
   const tableOf = (td) => td?.closest('table')
   function clear() {
+    sweep = null
+    inspector.hide()
     if (!mode) return
     mode = ''
     anchor = focus = g = null
@@ -113,13 +119,18 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
         'px;height:' +
         b.height +
         'px'
+      if (c === focus) el.classList.add('cellFocus')
+      const bg = getComputedStyle(c.td).backgroundColor.match(/\d+/g)
+      const dark = !bg || bg[3] === '0' ? document.documentElement.dataset.paper === 'dark'
+        : 0.299*bg[0] + 0.587*bg[1] + 0.114*bg[2] < 128
+      if (dark) el.classList.add('darkCell')
       return el
     })
     layer.className = mode
     layer.replaceChildren(...boxes)
   }
   function choose(td, kind = 'single', start = td) {
-    g = grid(tableOf(td))
+    if (!sweep?.active || !g || g.t !== tableOf(td)) g = grid(tableOf(td))
     focus = g.byCell.get(td)
     anchor = g.byCell.get(start) || focus
     if (!focus) return clear()
@@ -136,7 +147,10 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
     )
     ed.focus({ preventScroll: true })
     caret(td.querySelector('p') || td)
-    td.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (!sweep?.active) {
+      td.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      inspector.show(g, selected, focus)
+    }
     badge.textContent =
       { single: '셀 선택', extend: '셀 블록 확장', all: '표 전체 선택', row: '줄 선택', col: '칸 선택' }[
         kind
@@ -207,6 +221,17 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
     draw()
   }
   document.addEventListener('pointermove', (e) => {
+    if (sweep && sweep.id === e.pointerId && (e.buttons & 1)) {
+      const td = document.elementFromPoint(e.clientX, e.clientY)?.closest('td')
+      if (td && tableOf(td) === tableOf(sweep.start) && (td !== sweep.start || sweep.active)) {
+        e.preventDefault()
+        if (!sweep.active) ed.setPointerCapture(e.pointerId)
+        sweep.active = true
+        if (focus?.td !== td) choose(td, 'extend', sweep.start)
+        else caret(td.querySelector('p') || td)
+      }
+      return
+    }
     if (!drag) {
       if (!e.buttons) cursor(hit(e))
       return
@@ -232,7 +257,7 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
   document.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || e.target.closest('button,#popup,dialog,#find')) return
+      if (e.button !== 0 || e.target.closest('button,#popup,dialog,#find,#cellInspector')) return
       const h = hit(e),
         td = e.target.closest('td')
       if (!h && td && ed.contains(td) && (e.ctrlKey || (e.shiftKey && mode))) {
@@ -241,7 +266,11 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
         return
       }
       clear()
-      if (!h) return
+      if (!h) {
+        if (td && ed.contains(td) && !readonly() && !e.shiftKey)
+          sweep = {start:td, id:e.pointerId, active:false}
+        return
+      }
       e.preventDefault()
       e.stopPropagation()
       cursor(h)
@@ -266,6 +295,11 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
     true,
   )
   function release() {
+    if (sweep?.active && mode) {
+      caret(focus.td.querySelector('p') || focus.td)
+      inspector.show(g, selected, focus)
+    }
+    sweep = null
     if (!drag) return
     const d = drag
     drag = null
@@ -463,48 +497,32 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
     draw()
     changed()
   }
-  async function properties(td, color) {
+  async function properties(td) {
     const group = grid(tableOf(td)),
       c = group.byCell.get(td),
       s = measure(group)
     const targets = mode ? selected : [c]
-    if (color) {
-      if (
-        !(await modal(
-          '셀 배경',
-          '<label>채우기 색<input type="color" id="cellColor" value="#eaf2ff"></label>',
-          '적용',
-          true,
-        ))
-      )
-        return
-      for (const c of targets) {
-        c.td.style.backgroundColor = document.querySelector('#cellColor').value
-        c.td.dataset.fill = '1'
-      }
-    } else {
-      const mm = (v) => ((v * 25.4) / 96).toFixed(1)
-      if (
-        !(await modal(
-          '표 / 셀 크기',
-          '<label>표 너비 (mm)<input id="tableW" type="number" step="0.1" value="' +
-            mm(sum(s.w)) +
-            '"></label><label>줄 높이 (mm)<input id="rowH" type="number" step="0.1" value="' +
-            mm(s.h[c.y]) +
-            '"></label>',
-          '적용',
-          true,
-        ))
-      )
-        return
-      const width = (+document.querySelector('#tableW').value * 96) / 25.4,
-        h = (+document.querySelector('#rowH').value * 96) / 25.4
-      if (width < 27 * group.n || width > ed.clientWidth + 54 || h < 10 || h > 3000)
-        return toast('문서 너비와 셀 크기에 맞는 값을 입력해 주세요.')
-      const w = s.w.map((v) => (v * width) / sum(s.w))
-      targets.forEach((c) => (s.h[c.y] = h))
-      apply(group, w, s.h)
-    }
+    const mm = (v) => ((v * 25.4) / 96).toFixed(1)
+    if (
+      !(await modal(
+        '표 / 셀 크기',
+        '<label>표 너비 (mm)<input id="tableW" type="number" step="0.1" value="' +
+          mm(sum(s.w)) +
+          '"></label><label>줄 높이 (mm)<input id="rowH" type="number" step="0.1" value="' +
+          mm(s.h[c.y]) +
+          '"></label>',
+        '적용',
+        true,
+      ))
+    )
+      return
+    const width = (+document.querySelector('#tableW').value * 96) / 25.4,
+      h = (+document.querySelector('#rowH').value * 96) / 25.4
+    if (width < 27 * group.n || width > ed.clientWidth + 54 || h < 10 || h > 3000)
+      return toast('문서 너비와 셀 크기에 맞는 값을 입력해 주세요.')
+    const w = s.w.map((v) => (v * width) / sum(s.w))
+    targets.forEach((c) => (s.h[c.y] = h))
+    apply(group, w, s.h)
     changed()
     draw()
   }
@@ -514,7 +532,11 @@ export function tables({ ed, caret, changed, toast, modal, readonly, act, active
       if (!td) toast('표 안에 커서를 놓아 주세요.')
       else if (readonly()) toast('편집 모드로 전환해 주세요.')
       else if (id === 'rows' || id === 'deleteRows') rowDialog(td, id === 'deleteRows')
-      else if (id === 'properties' || id === 'border') properties(td, id === 'border')
+      else if (id === 'properties') properties(td)
+      else if (id === 'border') {
+        if (!mode) choose(td)
+        else inspector.show(g, selected, focus)
+      }
       else if (!mode) toast('F5로 셀을 선택해 주세요.')
       else if (id === 'cell') merge()
       else if (id === 'split') split()

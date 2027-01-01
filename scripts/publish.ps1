@@ -35,16 +35,22 @@ foreach ($item in $pending) {
         $binary = Get-Item dist/Sejong.exe
         if ($binary.VersionInfo.ProductVersion -ne $tag) { throw 'Incorrect EXE version' }
         node test.mjs
+        if (Test-Path -LiteralPath 'update-test.mjs') { node update-test.mjs }
+        if (Test-Path -LiteralPath 'scripts/update-test.ps1') { & ./scripts/update-test.ps1 }
+        if (Test-Path -LiteralPath 'theme-test.mjs') { node theme-test.mjs }
         $digest = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         "$digest  Sejong.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+        if (!$item.dev) { $v | Set-Content dist/version.txt -Encoding ascii -NoNewline }
         if ($DryRun) { Write-Host "$tag verified $digest"; continue }
         $channel = if ($item.dev) { '개발판' } else { '정식판' }
         $argsList = @('release','create',$tag,'dist/Sejong.exe','dist/SHA256SUMS.txt',
-          '--target',$sha,'--title',"세종대왕 $tag · $channel",
+          '--target',$sha,'--title',"세종 $tag · $channel",
           '--notes',"Windows 10/11 x64용 $channel · Sejong.exe를 내려받아 실행하세요. Microsoft Edge WebView2 런타임이 필요합니다.`n`n[이 버전의 변경 사항](https://github.com/$env:GH_REPO/commit/$sha) · [사용 방법](https://github.com/$env:GH_REPO/blob/$sha/README.md)")
         if ($item.dev) { $argsList += @('--prerelease','--latest=false') }
-        elseif ($v -eq $latest) { $argsList += '--latest' }
-        else { $argsList += '--latest=false' }
+        else {
+            $argsList += 'dist/version.txt'
+            $argsList += $(if ($v -eq $latest) { '--latest' } else { '--latest=false' })
+        }
         $env:GH_TOKEN = $token
         gh @argsList
     } catch {

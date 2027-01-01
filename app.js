@@ -1,8 +1,12 @@
-import { defaultPage, createPages, mm, nameOf } from './pages.js'
+import { defaultPage, legacyPage, bodyMargins, createPages, mm, nameOf } from './pages.js'
 import { dialogs } from './dialogs.js'
 import { tables as setupTables } from './table.js'
+import { createReader } from './reader.js'
+import { setupPictures } from './pictures.js'
 import { keyboard } from './keys.js'
+import { qrImage } from './qr.js'
 import {
+  LockKeyhole,
   FilePlus,
   FolderOpen,
   Save,
@@ -32,6 +36,7 @@ import {
   ArrowDownUp,
   Table2,
   Image,
+  QrCode,
   Shapes,
   Omega,
   PanelRight,
@@ -65,7 +70,8 @@ import {
   BookMarked,
   NotebookPen,
 } from 'lucide'
-import { readHwpx, writeHwpx } from './hwpx.js'
+import { readHwpx, writeHwpx, unzipHwpx } from './hwpx.js'
+import { encryptedEntries, openingKey, unlock, writeInfo, writingKey, canEdit } from './security.js'
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)]
 const ed = $('#editor'),
@@ -78,6 +84,7 @@ const icons = {
   open: FolderOpen,
   save: Save,
   saveAs: Save,
+  passwords: LockKeyhole,
   print: Printer,
   undo: Undo2,
   redo: Redo2,
@@ -104,6 +111,7 @@ const icons = {
   spacing: ArrowDownUp,
   table: Table2,
   image: Image,
+  qr: QrCode,
   shape: Shapes,
   symbol: Omega,
   dock: PanelRight,
@@ -138,12 +146,14 @@ const icons = {
 const labels = {
   recent: '최근 파일 불러오기  ›',
   dark: '다크 모드',
+  paperView: '어두운 종이 보기',
   light: '라이트 모드',
   clearRecent: '목록 지우기',
   new: '새 문서',
   open: '불러오기',
   save: '저장하기',
   saveAs: '다른 이름으로 저장하기',
+  passwords: '문서 암호 설정',
   print: '인쇄',
   undo: '되돌리기',
   redo: '다시 실행',
@@ -168,6 +178,7 @@ const labels = {
   spacing: '줄 간격',
   table: '표 만들기',
   image: '그림',
+  qr: 'QR 코드 삽입',
   shape: '도형',
   symbol: '문자표',
   outline: '문서 개요',
@@ -209,7 +220,7 @@ const labels = {
   cell: '셀 합치기',
   border: '셀 테두리 / 배경',
   sort: '정렬',
-  about: '세종대왕 정보',
+  about: '세종 정보',
   license: '오픈소스 라이선스',
   size: '글자 크기',
   font: '글꼴',
@@ -266,13 +277,14 @@ const keys = {
   break: 'Ctrl+Enter',
 }
 const menus = {
-  파일: 'new open recent sample - save saveAs text - print info',
+  파일: 'new open recent sample - save saveAs rename text - print info',
   편집: 'undo redo - cut copy paste all - find replace',
   보기: 'edit read - ruler outline fit full - marks dual',
-  입력: 'table image shape symbol - break book note',
+  입력: 'table image qr shape symbol - break book note',
   서식: 'styles font size - bold italic underline strikeThrough removeFormat - spacing para chars',
   쪽: 'margin columns break - header number',
   도구: 'spell hanja - info settings',
+  보안: 'passwords',
   표: 'table rows deleteRows - properties equalH equalW - cell split border sort',
   도움말: 'help about license',
 }
@@ -355,7 +367,7 @@ $('#format').innerHTML =
   button('spacing', icon('spacing', 17) + '<span>160%</span>' + icon('down', 12), 'field twin') +
   strip('-') +
   split('table') +
-  strip('image shape symbol')
+  strip('image qr shape symbol')
 $('#dock').innerHTML = strip('outline styles find - memo book - info', 19)
 $('#searchButtons').innerHTML =
   button('prev', icon('up', 16)) +
@@ -417,30 +429,18 @@ const colors = [
   '#c9e4ff',
   '#e8d6ff',
 ]
-let fileName,
-  source,
-  dirty = false,
-  locked = false,
-  savedRange,
-  zoom = 100,
-  fit = false,
-  timer,
-  updateTimer
+const tabs = []
+const tabList = $('#tabs')
 const bridge = window.chrome?.webview
-let pendingSave = false,
-  revision = 0,
-  formatCopy,
-  previous = [],
-  future = [],
-  lastSnapshot,
-  typing = 0
+let active, savedRange, timer, updateTimer, pendingSave, formatCopy
+let blankNumber = 0, tabNumber = 0, zoom = 100, fit = false
 const tables = setupTables({
   ed,
   caret,
   changed,
   toast,
   modal,
-  readonly: () => locked,
+  readonly: () => active.locked,
   act,
   active: current,
 })
@@ -455,18 +455,25 @@ keyboard({
   active: current,
   caret,
   selectRange,
-  locked: () => locked,
+  locked: () => active.locked,
 })
 const pages = createPages({
   ed,
   paper,
   scroll,
-  zoom: () => zoom,
+  zoom: () => reader.enabled ? reader.scale * 100 : zoom,
   onUpdate() {
+    reader.layout()
     pageCount()
     ruler()
     tables.draw()
+    pictures.draw()
   },
+})
+const reader = createReader({ scroll, paper, pages, pageCount, getZoom: () => zoom, act })
+const pictures = setupPictures({
+  ed, paper, tables, modal, dialog, popup, closePop, restore, selectRange,
+  changed, toast, zoom: () => zoom / 100, pages,
 })
 const forms = dialogs({
   modal,
@@ -486,18 +493,41 @@ const forms = dialogs({
   toast,
 })
 let recentPaths = []
-function theme(which, persist = true) {
-  document.documentElement.dataset.theme = which
-  if (persist && bridge) bridge.postMessage('theme:' + which)
-  if (!bridge)
+const systemAppearance = matchMedia('(prefers-color-scheme: dark)')
+let themePreference = 'system'
+let darkPaper = false
+function paperView(enabled, persist = true) {
+  darkPaper = enabled
+  document.documentElement.dataset.paper = enabled && document.documentElement.dataset.theme === 'dark'
+    ? 'dark' : 'white'
+  pages.schedule()
+  if (!persist) return
+  if (bridge) bridge.postMessage('paper:' + (enabled ? 'dark' : 'white'))
+  else try { localStorage.setItem('sejong-dark-paper', String(enabled)) } catch {}
+}
+function theme(which, persist = true, effective) {
+  themePreference = which === 'light' || which === 'dark' ? which : 'system'
+  const resolved = themePreference === 'system'
+    ? (effective === 'light' || effective === 'dark' ? effective : systemAppearance.matches ? 'dark' : 'light')
+    : themePreference
+  document.documentElement.dataset.theme = resolved
+  paperView(darkPaper, false)
+  if (persist && bridge) bridge.postMessage('theme:' + themePreference)
+  if (persist && !bridge)
     try {
-      localStorage.setItem('sejong-theme', which)
+      localStorage.setItem('sejong-theme', themePreference)
     } catch {}
 }
+let storedTheme = 'system'
 if (!bridge)
   try {
-    theme(localStorage.getItem('sejong-theme') || 'light', false)
+    storedTheme = localStorage.getItem('sejong-theme') || 'system'
+    darkPaper = localStorage.getItem('sejong-dark-paper') === 'true'
   } catch {}
+theme(storedTheme, false)
+systemAppearance.addEventListener('change', () => {
+  if (themePreference === 'system' && !bridge) theme('system', false)
+})
 function recentMenu() {
   const html = recentPaths.length
     ? recentPaths
@@ -524,18 +554,22 @@ function recentMenu() {
   popup(get('파일'), '<strong class="menuLabel">최근 문서</strong>' + html)
 }
 function settingsMenu(anchor) {
-  const dark = document.documentElement.dataset.theme === 'dark'
+  const selected = themePreference
   popup(
     anchor,
     '<strong class="menuLabel">화면 테마</strong>' +
-      button('light', '라이트 모드' + (dark ? '' : '　✓'), dark ? '' : 'on') +
-      button('dark', '다크 모드' + (dark ? '　✓' : ''), dark ? 'on' : '') +
+      button('system', '시스템 설정' + (selected === 'system' ? '　✓' : ''), selected === 'system' ? 'on' : '') +
+      button('light', '라이트 모드' + (selected === 'light' ? '　✓' : ''), selected === 'light' ? 'on' : '') +
+      button('dark', '다크 모드' + (selected === 'dark' ? '　✓' : ''), selected === 'dark' ? 'on' : '') +
+      (document.documentElement.dataset.theme === 'dark'
+        ? '<hr>' + button('paperView', '어두운 종이 보기' + (darkPaper ? '　✓' : ''), darkPaper ? 'on' : '',
+            'role="menuitemcheckbox" aria-checked="' + darkPaper + '"') : '') +
       '<hr>' +
       menuItems('ruler fit full - edit read'),
   )
 }
 function pageCount() {
-  $('#pages').textContent = pages.currentPage() + ' / ' + pages.count + ' 쪽'
+  $('#pages').textContent = (reader.enabled ? reader.current : pages.currentPage()) + ' / ' + pages.count + ' 쪽'
 }
 function characters(values, ratio) {
   restore()
@@ -605,6 +639,41 @@ function characters(values, ratio) {
   changed()
   sync()
 }
+async function insertQr() {
+  const request = modal('QR 코드 삽입',
+    '<label for="qrLink">링크 주소</label>' +
+    '<input type="url" id="qrLink" placeholder="https://example.com" autocomplete="off" spellcheck="false">' +
+    '<div id="qrPreview"></div><small>이 기기에서 생성합니다. 주소를 외부로 보내지 않습니다.</small>',
+    '삽입', true)
+  const field = $('#qrLink'), preview = $('#qrPreview'), ok = $('#actions [value=yes]')
+  let image
+  field.oninput = () => {
+    image = null
+    const value = field.value.trim()
+    preview.replaceChildren()
+    try {
+      if (value) {
+        image = qrImage(value)
+        preview.append(image)
+      }
+    } catch (error) {
+      preview.textContent = error.message
+    }
+    ok.disabled = !image
+  }
+  field.oninput()
+  if (!(await request) || !image) return
+  restore()
+  tables.clear()
+  const range = savedRange.cloneRange()
+  range.collapse(false)
+  range.insertNode(image)
+  range.setStartAfter(image)
+  range.collapse(true)
+  selectRange(range)
+  changed()
+  pages.schedule(true)
+}
 function manualBreak() {
   restore()
   if (current().closest('td')) return toast('표 밖에 커서를 놓아 주세요.')
@@ -626,9 +695,10 @@ function manualBreak() {
   pages.schedule(true)
 }
 paper.addEventListener('dblclick', (e) => {
-  if (locked) return
+  if (active.locked) return
   const y = ((e.clientY - paper.getBoundingClientRect().top) / (zoom / 100)) % pages.pitch
-  if (y < pages.page.top * mm || (y > pages.height - pages.page.bottom * mm && y < pages.height))
+  const margins = bodyMargins(pages.page)
+  if (y < margins.top * mm || (y > pages.height - margins.bottom * mm && y < pages.height))
     forms.story(y < pages.height / 2 ? 'header' : 'footer')
 })
 
@@ -643,26 +713,27 @@ function snapshot() {
   }
 }
 function remember(e) {
-  if (!lastSnapshot) return
+  if (!active.lastSnapshot) return
   const now = Date.now(),
     isTyping = e?.inputType === 'insertText' || e?.inputType === 'insertCompositionText'
   const next = snapshot()
-  if (next.html === lastSnapshot.html && next.page === lastSnapshot.page) return
-  if (!isTyping || now - typing > 700 || next.position !== lastSnapshot.position) {
-    previous.push(lastSnapshot)
-    if (previous.length > Math.min(65, Math.max(2, Math.floor(8000000 / (next.html.length + 1)))))
-      previous.shift()
+  if (next.html === active.lastSnapshot.html && next.page === active.lastSnapshot.page) return
+  if (!isTyping || now - active.typing > 700 || next.position !== active.lastSnapshot.position) {
+    active.previous.push(active.lastSnapshot)
+    if (active.previous.length > Math.min(65, Math.max(2, Math.floor(8000000 / (next.html.length + 1)))))
+      active.previous.shift()
   }
-  lastSnapshot = next
-  future = []
-  typing = isTyping ? now : 0
+  active.lastSnapshot = next
+  active.future = []
+  active.typing = isTyping ? now : 0
 }
 function historyStep(redo) {
-  const stack = redo ? future : previous
+  const stack = redo ? active.future : active.previous
   if (!stack.length) return
   tables.clear()
   const item = stack.pop()
-  ;(redo ? previous : future).push(snapshot())
+  ;(redo ? active.previous : active.future).push(snapshot())
+  pictures.clear()
   ed.innerHTML = item.html
   pages.page = JSON.parse(item.page)
   pages.reflow()
@@ -670,46 +741,120 @@ function historyStep(redo) {
   ed.focus({ preventScroll: true })
   caret(el, true)
   if (el !== ed) el.scrollIntoView({ block: 'nearest' })
-  typing = 0
-  lastSnapshot = snapshot()
+  active.typing = 0
+  active.lastSnapshot = snapshot()
   changed()
 }
 function nativeSave(name, bytes, as = false) {
   if (pendingSave) return
-  const savedAt = revision
-  pendingSave = { name, savedAt }
-  const reader = new FileReader()
-  reader.onload = () =>
-    bridge.postMessage((as ? 'saveAs' : 'save') + '\n' + name + '\n' + reader.result.split(',')[1])
-  reader.onerror = () => {
-    pendingSave = false
-    toast('파일을 만들 수 없습니다.')
+  const tab = active
+  return new Promise((resolve) => {
+    pendingSave = { tab, savedAt: tab.revision, resolve }
+    const reader = new FileReader()
+    const fail = () => {
+      pendingSave = false
+      resolve(false)
+      toast('파일을 만들 수 없습니다.')
+    }
+    reader.onload = () => {
+      try {
+        bridge.postMessage([as ? 'saveAs' : 'save', tab.id, name, reader.result.split(',')[1]].join('\n'))
+      } catch { fail() }
+    }
+    reader.onerror = reader.onabort = fail
+    try { reader.readAsDataURL(new Blob([bytes])) } catch { fail() }
+  })
+}
+const updateButton = $('#update')
+let updateVersion = '', updating = false
+if (bridge) window.readyForUpdate = () =>
+  updating && dialog.open && !packing && !pendingSave && !tabs.some((t) => t.dirty || t.settingPassword)
+window.addEventListener('online', () => bridge?.postMessage('update:check'))
+function stopUpdate(message) {
+  updating = false
+  updateButton.disabled = false
+  dialog.oncancel = null
+  dialog.close()
+  toast(message)
+}
+updateButton.onclick = async () => {
+  closePop()
+  if (!bridge || !updateVersion || updating || dialog.open) return
+  if (opening || packing || pendingSave || tabs.some((t) => t.settingPassword))
+    return toast('진행 중인 작업을 마친 뒤 다시 시도해 주세요.')
+  const dirty = tabs.filter((t) => t.dirty)
+  const version = updateVersion
+  const notice = dirty.length
+    ? '변경한 문서 ' + dirty.length + '개를 모두 저장한 뒤 업데이트하고 세종을 다시 시작합니다.'
+    : '업데이트를 설치하고 세종을 다시 시작합니다.'
+  if (!(await modal('세종 업데이트', '<p>' + escape(__APP_VERSION__ + ' → ' + version) +
+    '</p><p>' + notice + '</p>', dirty.length ? '모두 저장 후 업데이트' : '업데이트', true))) return
+
+  updating = true
+  updateButton.disabled = true
+  dialog.oncancel = (e) => e.preventDefault()
+  $('#actions').replaceChildren()
+  $('#modal').innerHTML = '<h2>세종 업데이트</h2><p role="status"></p>'
+  const status = $('#modal p')
+  dialog.showModal()
+  try {
+    // Save through the normal Windows picker and wait for each disk write.
+    for (const tab of dirty) {
+      status.textContent = tab.fileName + ' 저장 중…'
+      if (active !== tab) activate(tab)
+      if (!(await save())) return stopUpdate('저장을 완료하지 못해 업데이트를 중단했습니다.')
+    }
+    if (tabs.some((t) => t.dirty) || version !== updateVersion)
+      return stopUpdate('문서 또는 버전이 변경되었습니다. 다시 시도해 주세요.')
+    status.textContent = '세종 ' + version + ' 다운로드 및 설치 중…'
+    bridge.postMessage('update:install:' + version)
+  } catch (error) {
+    stopUpdate('업데이트를 중단했습니다. ' + error.message)
   }
-  reader.readAsDataURL(new Blob([bytes]))
 }
 bridge?.addEventListener('message', (e) => {
   if (e.data.startsWith('prefs\n')) {
-    const [, which, ...paths] = e.data.split('\n')
-    theme(which === 'dark' ? 'dark' : 'light', false)
+    const [, which, effective, view, ...paths] = e.data.split('\n')
+    darkPaper = view === 'dark'
+    theme(which, false, effective)
     recentPaths = paths.filter(Boolean)
     return
   }
   const [action, name, data, token] = e.data.split('\n')
+  if (action === 'update') {
+    updateVersion = name
+    updateButton.hidden = !name
+    updateButton.title = name ? '세종 ' + name + ' 업데이트' : ''
+    return
+  }
+  if (action === 'updateError') {
+    if (updating) stopUpdate(name)
+    return
+  }
+  if (action === 'activate') {
+    const tab = tabs.find((t) => t.id === name)
+    if (tab && !dialog.open) activate(tab)
+    return
+  }
   if (action === 'open') {
     const str = atob(data),
       bytes = new Uint8Array(str.length)
     for (let i = 0; i < str.length; i++) bytes[i] = str.charCodeAt(i)
     return openFile(new window.File([bytes], name), token)
   }
+  if (!pendingSave || (action !== 'saved' && action !== 'cancel')) return
+  const { tab, savedAt, resolve } = pendingSave
+  const saved = action === 'saved' && /\.hwpx$/i.test(name)
   if (action === 'saved') {
-    if (/\.hwpx$/i.test(name) && pendingSave?.savedAt === revision) {
-      fileName = name
-      dirty = false
-      title()
+    if (saved) {
+      tab.fileName = name
+      if (savedAt === tab.revision) tab.dirty = false
+      title(tab)
     }
-    toast('저장했습니다 · ' + name)
+    if (!updating) toast('저장했습니다 · ' + name)
   }
   pendingSave = false
+  resolve(saved && !tab.dirty)
 })
 function applySelectionStyle(prop, val) {
   const range = savedRange
@@ -767,7 +912,7 @@ async function special(id, v) {
     'showParagraphs',
     'minimize',
   ]
-  if (locked && !canRead.includes(id)) return toast('편집 모드로 전환해 주세요.')
+  if (active.locked && !canRead.includes(id)) return toast('편집 모드로 전환해 주세요.')
   switch (id) {
     case 'undo':
     case 'redo':
@@ -780,11 +925,12 @@ async function special(id, v) {
       else window.close()
       return
     case 'closeDoc':
-      return act('new')
+      return closeTab(active)
     case 'menu':
       get('파일').focus()
       return act('파일')
     case 'fitPage':
+      if (reader.enabled) return reader.zoom(100)
       return setZoom(
         Math.floor(
           Math.min(
@@ -911,6 +1057,7 @@ async function special(id, v) {
     }
     case 'pgUp':
     case 'pgDown':
+      if (reader.enabled) return reader.go(reader.current + (id === 'pgUp' ? -1 : 1))
       scroll.scrollBy(0, ((id === 'pgUp' ? -1 : 1) * pages.pitch * zoom) / 100)
       return
     case 'go':
@@ -922,7 +1069,8 @@ async function special(id, v) {
           true,
         )
       )
-        scroll.scrollTop = ((Number($('#goPage').value) - 1) * pages.pitch * zoom) / 100
+        if (reader.enabled) reader.go(Number($('#goPage').value))
+        else scroll.scrollTop = ((Number($('#goPage').value) - 1) * pages.pitch * zoom) / 100
       return
     case 'copyStyle': {
       if ((savedRange.collapsed && !tables.active()) || !formatCopy) {
@@ -960,10 +1108,6 @@ function toast(msg) {
   $('#toast').hidden = false
   timer = setTimeout(() => ($('#toast').hidden = true), 2600)
 }
-function title() {
-  $('#filename span').textContent = (dirty ? '• ' : '') + fileName
-  document.title = (dirty ? '* ' : '') + fileName + ' - 세종대왕'
-}
 function modal(name, body, ok = '확인', cancel = false) {
   if (dialog.open) dialog.close()
   $('#modal').innerHTML = '<h2>' + escape(name) + '</h2>' + body
@@ -978,7 +1122,8 @@ $('#actions').onclick = (e) => {
   if (e.target.value) dialog.close(e.target.value)
 }
 dialog.onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.isComposing && e.target.matches('input')) dialog.close('yes')
+  if (e.key === 'Enter' && !e.isComposing && e.target.matches('input') && !$('#actions [value=yes]').disabled)
+    dialog.close('yes')
 }
 function tableHTML(data, widths, meta = false) {
   const rows = data
@@ -1006,7 +1151,7 @@ function tableHTML(data, widths, meta = false) {
         '</tr>',
     )
     .join('')
-  return '<table style="border-top:2px solid #446a9b"><tbody>' + rows + '</tbody></table>'
+  return '<table><tbody>' + rows + '</tbody></table>'
 }
 function sample() {
   const details = tableHTML(
@@ -1062,7 +1207,7 @@ function caret(node = ed, end = false) {
   selectRange(r)
 }
 function restore() {
-  if (locked) return
+  if (active.locked) return
   ed.focus({ preventScroll: true })
   if (savedRange && ed.contains(savedRange.startContainer)) selectRange(savedRange)
   else caret(ed, true)
@@ -1073,72 +1218,309 @@ function current() {
   return n && ed.contains(n) ? (n.nodeType === 3 ? n.parentElement : n) : ed
 }
 const block = () => current().closest('p,li,td,div:not(#paper,#desk,#scroll,#stage)') || ed
+function restricted(tab) {
+  return !!(tab.needsWrite || tab.source?.privateFields || tab.source?.unsupportedWrite)
+}
 function setMode(read) {
+  pictures.clear()
+  read ||= restricted(active)
   tables.clear()
-  locked = read
+  active.locked = read
   ed.contentEditable = String(!read)
   ed.classList.toggle('readonly', read)
   const id = read ? 'read' : 'edit'
   $('#mode').innerHTML = button('mode', icon(id, 15) + labels[id] + icon('down', 14))
   $('#inputMode').textContent = read ? '읽기 전용' : '삽입'
+  if (!read) reader.close()
 }
-function load(doc, name, html, token) {
-  if (bridge) bridge.postMessage(token ? 'accepted\n' + token : 'untitled')
-  for (const img of ed.querySelectorAll('img'))
-    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src)
-  $('#query').value = $('#replacement').value = $('#matches').textContent = ''
-  $('#toast').hidden = true
-  revision++
-  previous = []
-  future = []
-  typing = 0
-  lastSnapshot = null
-  pages.page = { ...defaultPage, ...doc?.page }
-  source = doc
-  fileName = name
-  dirty = false
+function title(tab = active) {
+  const guards = [active.protection.open && '열기 암호', (active.protection.write || active.source?.unsupportedWrite) && '쓰기 암호',
+    active.source?.privateFields && '선택 글자 보호'].filter(Boolean)
+  const security = $('#menus [data-act="보안"]')
+  security.title = guards.length ? guards.join(' · ') : '보안'
+  security.innerHTML = (guards.length ? icon('passwords', 13) : '') + '보안'
+  const label = (tab.dirty ? '• ' : '') + tab.fileName
+  if (tab.label.textContent !== label) {
+    tab.label.textContent = label
+    tab.button.title = label + ' · 두 번 클릭해 이름 바꾸기'
+    tab.close.setAttribute('aria-label', tab.fileName + ' 닫기')
+  }
+  // The Windows host checks this prefix before closing the whole window.
+  document.title = (tabs.some((t) => t.dirty) ? '* ' : '') + active.fileName + ' - 세종'
+}
+
+function load(doc, name, html, token, layout = doc?.page || legacyPage, protection = {}, needsWrite = false) {
+  const item = document.createElement('div')
+  item.className = 'doc-tab'
+  item.innerHTML =
+    '<button role="tab" aria-controls="stage"><span></span></button>' +
+    '<button class="close-tab" title="닫기">' + icon('x', 14) + '</button>'
+  const body = document.createDocumentFragment()
+  if (typeof html === 'string') {
+    const template = document.createElement('template')
+    template.innerHTML = html
+    body.append(template.content)
+  } else body.append(html)
+  const tab = {
+    id: token || 'tab-' + ++tabNumber,
+    item, body, button: item.firstElementChild, close: item.lastElementChild,
+    label: item.querySelector('span'),
+    fileName: name, source: doc, page: { ...layout },
+    protection, needsWrite,
+    dirty: false, revision: 0, locked: needsWrite || !!doc?.privateFields || !!doc?.unsupportedWrite,
+    previous: [], future: [],
+    zoom: fit ? 'fit' : zoom, left: 0, top: 0,
+    images: [...body.querySelectorAll('img')].map((img) => img.src).filter((src) => src.startsWith('blob:')),
+  }
+  tab.button.onclick = () => activate(tab)
+  tab.button.ondblclick = () => act('rename')
+  tab.close.onclick = () => closeTab(tab)
+  tabs.push(tab)
+  tabList.append(item)
+  activate(tab)
+  if (token) bridge.postMessage('accepted\n' + token)
+}
+
+function newDocument() {
+  let name
+  do name = '빈 문서 ' + ++blankNumber + '.hwpx'
+  while (tabs.some((t) => t.fileName === name))
+  load(null, name, '<p><br></p>', null, defaultPage)
+}
+
+function activate(tab) {
+  closePop()
+  if (tab === active) return restore()
+  if (active) {
+    // Moving the nodes keeps HWPX references. Live ranges collapse on removal,
+    // so keep their endpoints separately until the nodes are back in the editor.
+    const selection = getSelection()
+    const r = selection.rangeCount && ed.contains(selection.getRangeAt(0).commonAncestorContainer)
+      ? selection.getRangeAt(0) : savedRange
+    active.selection = r && ed.contains(r.commonAncestorContainer)
+      ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset] : null
+    ed.blur()
+    tables.clear()
+    active.page = pages.page
+    active.zoom = fit ? 'fit' : zoom
+    active.reader = reader.enabled ? { page: reader.current, zoom: reader.percent } : null
+    reader.close(false)
+    active.left = scroll.scrollLeft
+    active.top = scroll.scrollTop
+    while (ed.firstChild) active.body.append(ed.firstChild)
+    active.button.removeAttribute('id')
+    active.button.setAttribute('aria-selected', 'false')
+    active.button.tabIndex = -1
+  }
+  active = tab
+  tab.button.id = 'filename'
+  tab.button.setAttribute('aria-selected', 'true')
+  tab.button.tabIndex = 0
+  $('#stage').setAttribute('aria-labelledby', 'filename')
   title()
-  setMode(false)
-  $('#panel').hidden = $('#find').hidden = true
+  revealTab()
+  clearTimeout(updateTimer)
+  $('#query').value = $('#replacement').value = $('#matches').textContent = ''
+  $('#toast').hidden = $('#panel').hidden = $('#find').hidden = true
   get('outline').classList.remove('on')
   get('info').classList.remove('on')
-  ed.replaceChildren()
-  if (typeof html === 'string') ed.innerHTML = html
-  else ed.append(html)
-  scroll.scrollTo(0, 0)
-  ed.focus({ preventScroll: true })
-  caret(ed.querySelector('p') || ed)
+  savedRange = null
+  tab.typing = 0
+  pages.page = tab.page
+  ed.append(tab.body)
+  setMode(tab.locked)
+  if (!tab.locked) ed.focus({ preventScroll: true })
+  if (tab.selection) {
+    const [start, a, end, b] = tab.selection
+    const range = document.createRange()
+    range.setStart(start, a)
+    range.setEnd(end, b)
+    selectRange(range)
+    tab.selection = null
+  } else caret(ed.querySelector('p') || ed)
   document.execCommand('defaultParagraphSeparator', false, 'p')
+  setZoom(tab.zoom)
   pages.reflow()
-  stats()
+  scroll.scrollTo(tab.left, tab.top)
+  if (tab.locked) reader.open(tab.reader)
+  pageCount()
   sync()
-  ruler()
-  lastSnapshot = snapshot()
+  tab.lastSnapshot ??= snapshot()
 }
-async function confirmChange() {
-  return (
-    !dirty ||
-    (await modal(
-      '편집한 내용이 있습니다',
-      '<p>계속하면 저장하지 않은 변경 사항이 사라집니다.</p>',
-      '저장하지 않고 계속',
-      true,
-    ))
+
+async function closeTab(tab) {
+  closePop()
+  if (pendingSave?.tab === tab || tab.settingPassword) return toast('저장 중입니다.')
+  if (tab.dirty && !(await modal(
+    '편집한 내용이 있습니다',
+    '<p>‘' + escape(tab.fileName) + '’의 변경 사항을 저장하지 않고 닫을까요?</p>',
+    '저장하지 않고 닫기', true,
+  ))) return
+  const index = tabs.indexOf(tab)
+  tabs.splice(index, 1)
+  tab.item.remove()
+  bridge?.postMessage('forget\n' + tab.id)
+  for (const src of tab.images) URL.revokeObjectURL(src)
+  if (!tabs.length) newDocument()
+  else if (active === tab) activate(tabs[index] || tabs[index - 1])
+  else {
+    title()
+    revealTab()
+  }
+}
+
+function revealTab() {
+  const menu = $('#tabMenu')
+  menu.hidden = true
+  menu.hidden = tabList.scrollWidth <= tabList.clientWidth
+  active.item.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+}
+new ResizeObserver(revealTab).observe($('#documents'))
+$('#tabMenu').onclick = (e) => {
+  closePop()
+  const items = tabs.map((tab) =>
+    '<button data-act="selectTab" data-value="' + tab.id + '" class="' +
+    (tab === active ? 'on' : '') + '">' + escape(tab.label.textContent) + '</button>',
   )
+  popup(e.currentTarget, items.join(''))
 }
+tabList.onwheel = (e) => {
+  if (tabList.scrollWidth <= tabList.clientWidth || e.deltaX) return
+  e.preventDefault()
+  tabList.scrollLeft += e.deltaY
+}
+tabList.onkeydown = (e) => {
+  if (!e.target.matches('[role=tab]')) return
+  const i = tabs.findIndex((t) => t.button === e.target)
+  const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key]
+  if (next === undefined) return
+  e.preventDefault()
+  activate(tabs[(next + tabs.length) % tabs.length])
+  active.button.focus()
+}
+
+function passwordInput(id, label) {
+  return '<label>' + label + '<input type="password" id="' + id +
+    '" autocomplete="off" maxlength="255" spellcheck="false"></label>'
+}
+async function askPassword(title, name, warning, readOnly = false) {
+  const result = modal(title, '<p>' + escape(name) + '</p>' + passwordInput('credential', title) +
+    (warning ? '<p role="alert">' + warning + '</p>' : ''), '확인', true)
+  if (readOnly) $('#actions [value=cancel]').textContent = '읽기 전용'
+  const field = $('#credential')
+  const ok = await result
+  const value = field.value
+  field.value = ''
+  return ok ? value : null
+}
+async function authorizeWrite(name, write) {
+  let warning = '편집하려면 쓰기 암호를 입력하세요.'
+  while (true) {
+    const value = await askPassword('쓰기 암호', name, warning, true)
+    if (value === null) return false
+    if (await canEdit(value, write)) return true
+    warning = '쓰기 암호가 일치하지 않습니다.'
+  }
+}
+async function configurePasswords() {
+  const tab = active
+  const fields = (id, name) => '<strong>' + name + (tab.protection[id] ? ' · 설정됨' : '') + '</strong>' +
+    passwordInput(id + 'Key', '새 암호') + passwordInput(id + 'Again', '암호 확인') +
+    (tab.protection[id] ? '<label><input type="checkbox" id="' + id + 'Clear" style="flex:none;width:auto">기존 ' + name + ' 해제</label>' : '')
+  const result = modal('열기/쓰기 암호 설정',
+    '<p>저장할 때 적용됩니다. 비워 둔 암호는 그대로 유지됩니다. 한글과의 호환성은 검증 중이므로 원본은 별도로 보관하세요.</p>' +
+    fields('open', '열기 암호') + fields('write', '쓰기 암호') +
+    '<p id="keyHint" role="status"></p>', '적용', true)
+  const ids = ['open', 'write']
+  const validate = () => {
+    let edited = false, mismatch = false
+    for (const id of ids) {
+      const field = $('#' + id + 'Key'), again = $('#' + id + 'Again')
+      const clear = !!$('#' + id + 'Clear')?.checked
+      field.disabled = again.disabled = clear
+      edited ||= clear || !!field.value
+      mismatch ||= !clear && field.value !== again.value
+    }
+    $('#keyHint').textContent = mismatch ? '암호 확인 값이 일치하지 않습니다.' :
+      '쓰기 암호만 설정하면 누구나 내용을 읽을 수 있습니다. 시험지에는 열기 암호를 설정하세요.'
+    $('#actions [value=yes]').disabled = !edited || mismatch
+  }
+  $('#modal').oninput = validate
+  validate()
+  const ok = await result
+  $('#modal').oninput = null
+  const values = ids.map(id => $('#' + id + 'Clear')?.checked ? null : $('#' + id + 'Key').value)
+  for (const field of $$('#modal input[type=password]')) field.value = ''
+  if (!ok || active !== tab) return
+  tab.settingPassword = true
+  try {
+    const protection = { ...tab.protection }
+    for (const [i, id] of ids.entries()) {
+      if (values[i] === null) protection[id] = null
+      else if (values[i]) protection[id] = await (id === 'open' ? openingKey : writingKey)(values[i])
+    }
+    if (active !== tab || tab.locked) return
+    tab.protection = protection
+    changed()
+    toast('저장하면 암호 설정이 적용됩니다.')
+  } catch {
+    toast('암호 설정에 실패했습니다. 기존 설정을 유지합니다.')
+  } finally {
+    tab.settingPassword = false
+  }
+}
+let opening = false
 async function openFile(f, token) {
-  if (!f || pendingSave) return
+  if (!f) return
   if (!/\.hwpx$/i.test(f.name)) return toast('한글 표준 문서(.hwpx)를 선택해 주세요.')
   if (f.size > 50 * 1024 * 1024) return toast('50 MB 이하의 문서를 열 수 있습니다.')
+  if (opening || dialog.open) {
+    if (token) bridge.postMessage('forget\n' + token)
+    return toast('진행 중인 작업을 마친 뒤 다시 열어 주세요.')
+  }
+  opening = true
   try {
-    const doc = readHwpx(new Uint8Array(await f.arrayBuffer()))
-    if ((await confirmChange()) && !pendingSave) {
-      load(doc, f.name, doc.body, token)
-      if (doc.complex) toast('일부 개체는 간략하게 표시됩니다. 저장 후 문서를 확인해 주세요.')
+    const bytes = await f.arrayBuffer()
+    if (dialog.open) {
+      if (token) bridge.postMessage('forget\n' + token)
+      return toast('대화 상자를 닫고 다시 열어 주세요.')
     }
+    let files = unzipHwpx(new Uint8Array(bytes))
+    const entries = encryptedEntries(files)
+    let open = null, warning = ''
+    while (entries.length && !open) {
+      const password = await askPassword('열기 암호', f.name, warning)
+      if (password === null) {
+        if (token) bridge.postMessage('forget\n' + token)
+        return
+      }
+      if (!crypto.subtle) throw Error('Web Crypto')
+      try {
+        const key = await openingKey(password)
+        files = await unlock(files, entries, key)
+        open = key
+      } catch {
+        warning = '열기 암호가 일치하지 않거나 파일이 손상되었습니다.'
+      }
+    }
+    const doc = readHwpx(files)
+    let write = null
+    try {
+      write = writeInfo(files)
+    } catch {
+      // A new or malformed verifier must never become an editable unprotected file.
+      doc.unsupportedWrite = true
+    }
+    const needsWrite = !!write && !doc.privateFields && !(await authorizeWrite(f.name, write))
+    load(doc, f.name, doc.body, token, doc.page, { open, write }, needsWrite)
+    if (doc.privateFields) toast('선택 글자 보호를 유지하기 위해 읽기 전용으로 열었습니다.')
+    else if (doc.unsupportedWrite) toast('쓰기 설정을 확인할 수 없어 읽기 전용으로 열었습니다.')
+    else if (doc.complex) toast('일부 개체는 간략하게 표시됩니다. 저장 후 문서를 확인해 주세요.')
   } catch (err) {
-    console.error(err)
+    if (token) bridge.postMessage('forget\n' + token)
     toast('문서를 열 수 없습니다. 파일 형식이나 암호 설정을 확인해 주세요.')
+  } finally {
+    opening = false
   }
 }
 $('#file').onchange = (e) => {
@@ -1159,7 +1541,7 @@ async function rename() {
       '파일 이름',
       '<label><input id="name" aria-label="파일 이름" maxlength="120">.hwpx</label>'.replace(
         'maxlength',
-        'value="' + escape(fileName.replace(/\.hwpx$/i, '')) + '" maxlength',
+        'value="' + escape(active.fileName.replace(/\.hwpx$/i, '')) + '" maxlength',
       ),
       '확인',
       true,
@@ -1174,28 +1556,36 @@ async function rename() {
     toast('파일 이름을 입력해 주세요.')
     return false
   }
-  if (bridge && fileName !== v + '.hwpx') bridge.postMessage('untitled')
-  fileName = v + '.hwpx'
+  if (active.fileName !== v + '.hwpx') bridge?.postMessage('forget\n' + active.id)
+  active.fileName = v + '.hwpx'
   title()
   return true
 }
-function save(as = false) {
+let packing = false
+async function save(as = false) {
+  if (restricted(active) || active.settingPassword || packing || pendingSave) return
+  packing = true
+  const tab = active, revision = tab.revision, name = tab.fileName
   try {
     pages.reflow()
-    const out = writeHwpx(ed, source, fileName, pages.page)
-    if (bridge) return nativeSave(fileName, out, as)
-    download(fileName, out, 'application/hwp+zip')
-    dirty = false
+    const out = await writeHwpx(ed, tab.source, name, pages.page, tab.protection)
+    if (tab !== active || revision !== tab.revision || tab.fileName !== name)
+      return toast('저장 중 문서가 바뀌었습니다. 다시 저장해 주세요.')
+    if (bridge) return nativeSave(active.fileName, out, as)
+    download(active.fileName, out, 'application/hwp+zip')
+    active.dirty = false
     title()
     toast('HWPX 파일 다운로드를 요청했습니다.')
   } catch (e) {
-    console.error(e)
+    if (updating) throw e
     modal(
       '저장할 수 없습니다',
       '<p>이 문서의 구조를 변환하지 못했습니다. 편집 내용은 화면에 남아 있습니다.</p><p>' +
         escape(e.message) +
         '</p>',
     )
+  } finally {
+    packing = false
   }
 }
 function stats() {
@@ -1242,15 +1632,16 @@ function changed(e) {
       p.classList.remove('pageBreak')
   }
   pages.schedule(!!e?.inputType)
-  revision++
+  active.revision++
   remember(e)
-  dirty = true
+  active.dirty = true
   title()
   clearTimeout(updateTimer)
   updateTimer = setTimeout(stats, 100)
 }
 ed.addEventListener('input', changed)
 ed.addEventListener('beforeinput', (e) => {
+  if (active.locked) return e.preventDefault()
   if (e.inputType === 'insertFromDrop') e.preventDefault()
   if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
     e.preventDefault()
@@ -1259,6 +1650,7 @@ ed.addEventListener('beforeinput', (e) => {
 })
 ed.addEventListener('paste', (e) => {
   e.preventDefault()
+  if (active.locked) return
   const text = e.clipboardData.getData('text/plain')
   if (!tables.paste(text)) document.execCommand('insertText', false, text)
 })
@@ -1270,24 +1662,25 @@ paper.onmousedown = (e) => {
   }
 }
 window.onbeforeunload = (e) => {
-  if (!bridge && dirty) {
+  if (!bridge && tabs.some((tab) => tab.dirty)) {
     e.preventDefault()
     e.returnValue = ''
   }
 }
 function ruler() {
+  const margin = bodyMargins(pages.page)
   const scale = zoom / 100
   const left = paper.getBoundingClientRect().left - scroll.getBoundingClientRect().left
   const top =
     paper.getBoundingClientRect().top -
     scroll.getBoundingClientRect().top +
     (pages.currentPage() - 1) * pages.pitch * scale
-  for (const [vertical, el, len, margin, tail] of [
-    [false, $('#ruler'), pages.width, pages.page.left * mm, pages.page.right * mm],
-    [true, $('#vrule'), pages.height, pages.page.top * mm, pages.page.bottom * mm],
+  for (const [vertical, el, len, start, tail] of [
+    [false, $('#ruler'), pages.width, margin.left * mm, margin.right * mm],
+    [true, $('#vrule'), pages.height, margin.top * mm, margin.bottom * mm],
   ]) {
     const l = len * scale,
-      m = margin * scale,
+      m = start * scale,
       g =
         'linear-gradient(to ' +
         (vertical ? 'bottom' : 'right') +
@@ -1335,12 +1728,13 @@ function ruler() {
   }
 }
 function setZoom(v) {
+  if (reader.enabled) return reader.zoom(v === 'fit' ? 100 : +v)
   fit = v === 'fit'
   zoom = Math.max(
     30,
     Math.min(
       200,
-      fit ? Math.floor(((scroll.clientWidth - (innerWidth < 850 ? 22 : 54)) * 100) / pages.width) : +v,
+      fit ? Math.floor(((scroll.clientWidth - (innerWidth < 850 ? 22 : 54)) * 100) / (pages.page.width * mm)) : +v,
     ),
   )
   paper.style.zoom = zoom + '%'
@@ -1353,7 +1747,9 @@ function setZoom(v) {
   stats()
 }
 $('#slider').oninput = (e) => setZoom(e.target.value)
-new ResizeObserver(() => (fit ? setZoom('fit') : ruler())).observe(scroll)
+new ResizeObserver(() => {
+  if (!reader.enabled) fit ? setZoom('fit') : ruler()
+}).observe(scroll)
 new ResizeObserver(ruler).observe(paper)
 scroll.onscroll = () => {
   const y = paper.getBoundingClientRect()
@@ -1425,7 +1821,7 @@ function panelContents() {
   } else
     body.innerHTML =
       '<p>' +
-      escape(fileName) +
+      escape(active.fileName) +
       '</p><p>글자 수　' +
       ed.innerText.length.toLocaleString() +
       '자</p><p>표　' +
@@ -1466,7 +1862,8 @@ function findText(dir = 1) {
   idx = idx < 0 ? 0 : (idx + dir + hits.length) % hits.length
   const active = document.activeElement
   selectRange(hits[idx])
-  hits[idx].startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'instant' })
+  if (reader.enabled) reader.reveal(hits[idx])
+  else hits[idx].startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'instant' })
   $('#matches').textContent = idx + 1 + ' / ' + hits.length
   if (active.matches('#find input')) active.focus({ preventScroll: true })
   return hits
@@ -1518,16 +1915,29 @@ const native =
   'bold italic underline strikeThrough justifyLeft justifyCenter justifyRight justifyFull insertOrderedList insertUnorderedList indent outdent undo redo cut copy removeFormat'.split(
     ' ',
   )
+const readActions = new Set([
+  'new', 'open', 'sample', 'recent', 'recentFile', 'clearRecent', 'selectTab', 'closeDoc', 'exit',
+  'mode', 'read', 'print', 'all', 'copy', 'find', 'next', 'prev', 'closeFind', 'go', 'start', 'end',
+  'pStart', 'pEnd', 'pgUp', 'pgDown', 'ruler', 'full', 'minus', 'plus', 'zoom', 'fit', 'page',
+  'outline', 'info', 'closePanel', 'settings', 'system', 'light', 'dark', 'paperView', 'help',
+  'about', 'license', 'toolbar', 'fitPage', 'showParagraphs', 'minimize', 'menu',
+])
 async function act(id, anchor = get(id), v) {
-  if (pendingSave && ['open', 'new', 'sample', 'save', 'saveAs', 'rename'].includes(id))
+  if (active.settingPassword) return toast('암호 설정 중입니다.')
+  if ((packing || pendingSave) && ['open', 'new', 'sample', 'save', 'saveAs', 'rename', 'passwords'].includes(id))
     return toast('저장 중입니다.')
   if (menus[id]) {
     $('#menus .selected')?.classList.remove('selected')
     anchor.classList.add('on')
     return popup(anchor, menuItems(menus[id]))
   }
+  if (restricted(active) && !readActions.has(id)) {
+    if (active.source?.privateFields) return toast('선택 글자가 보호된 문서는 한글에서 편집해 주세요.')
+    if (active.source?.unsupportedWrite) return toast('쓰기 설정을 확인할 수 없습니다. 한글에서 편집해 주세요.')
+    if (id !== 'edit') return toast('편집 모드에서 쓰기 암호를 입력해 주세요.')
+  }
   if (
-    locked &&
+    active.locked &&
     [
       ...native.filter((n) => n !== 'copy'),
       'size',
@@ -1536,6 +1946,7 @@ async function act(id, anchor = get(id), v) {
       'styles',
       'foreColor',
       'hiliteColor',
+        'qr',
       'table',
       'rows',
       'break',
@@ -1543,6 +1954,7 @@ async function act(id, anchor = get(id), v) {
       'paste',
       'replaceOne',
       'replaceAll',
+      'passwords',
     ].includes(id)
   )
     return toast('편집 모드로 전환해 주세요.')
@@ -1601,15 +2013,12 @@ async function act(id, anchor = get(id), v) {
       )
   }
   switch (id) {
+    case 'selectTab':
+      return activate(tabs.find((tab) => tab.id === v))
     case 'new':
+      return newDocument()
     case 'sample':
-      if (await confirmChange())
-        load(
-          null,
-          id === 'new' ? '빈 문서 1.hwpx' : '주간 업무 회의록.hwpx',
-          id === 'new' ? '<p><br></p>' : sample(),
-        )
-      break
+      return load(null, '주간 업무 회의록.hwpx', sample())
     case 'open':
       if (bridge) bridge.postMessage('open')
       else $('#file').click()
@@ -1627,12 +2036,22 @@ async function act(id, anchor = get(id), v) {
       if (bridge) bridge.postMessage('print')
       else window.print()
       break
+    case 'passwords':
+      return configurePasswords()
     case 'text':
-      download(fileName.replace(/\.hwpx$/i, '.txt'), '\ufeff' + ed.innerText, 'text/plain')
+      if (active.protection.open && !(await modal('암호 없이 내보내기', '<p>텍스트 파일은 암호화되지 않습니다. 계속할까요?</p>', '내보내기', true))) return
+      download(active.fileName.replace(/\.hwpx$/i, '.txt'), '\ufeff' + ed.innerText, 'text/plain')
       break
     case 'edit':
+      if (active.needsWrite) {
+        const tab = active
+        if (!(await authorizeWrite(tab.fileName, tab.protection.write)) || tab !== active) return
+        tab.needsWrite = false
+      }
     case 'read':
       setMode(id === 'read')
+      if (id === 'read') reader.open()
+      else ed.focus({ preventScroll: true })
       break
     case 'all': {
       const r = document.createRange()
@@ -1642,7 +2061,9 @@ async function act(id, anchor = get(id), v) {
     }
     case 'paste':
       try {
-        cmd('insertText', await navigator.clipboard.readText())
+        const tab = active
+        const text = await navigator.clipboard.readText()
+        if (active === tab) cmd('insertText', text)
       } catch {
         toast('Ctrl+V로 붙여 넣어 주세요.')
       }
@@ -1671,6 +2092,8 @@ async function act(id, anchor = get(id), v) {
     case 'symbol':
       cmd('insertText', v)
       break
+    case 'image':
+      return pictures.choose()
     case 'table': {
       if (
         !(await modal(
@@ -1697,6 +2120,8 @@ async function act(id, anchor = get(id), v) {
     case 'break':
       manualBreak()
       break
+    case 'qr':
+      return insertQr()
     case 'find':
     case 'replace':
       $('#find').hidden = false
@@ -1742,7 +2167,7 @@ async function act(id, anchor = get(id), v) {
       break
     case 'minus':
     case 'plus':
-      setZoom(zoom + (id === 'minus' ? -10 : 10))
+      setZoom((reader.enabled ? reader.percent : zoom) + (id === 'minus' ? -10 : 10))
       break
     case 'zoom':
     case 'fit':
@@ -1768,23 +2193,27 @@ async function act(id, anchor = get(id), v) {
       bridge?.postMessage('recent:clear')
       toast('최근 문서 목록을 지웠습니다.')
       return
+    case 'system':
     case 'light':
     case 'dark':
       theme(id)
+      return
+    case 'paperView':
+      paperView(!darkPaper)
       return
     case 'settings':
       settingsMenu(anchor)
       break
     case 'help':
       modal(
-        '세종대왕 도움말',
-        '<p>F7 편집 용지　Alt+T 문단 모양　Alt+L 글자 모양<br>Ctrl+N 다음 H 머리말 / 꼬리말<br>용지의 위·아래 여백을 두 번 눌러도 됩니다.</p><p>Alt+N 새 문서　Alt+O 불러오기<br>Alt+S 저장　Alt+V 다른 이름으로 저장<br>Ctrl+Z 되돌리기　Ctrl+Shift+Z 다시 실행</p><p>기존 파일에서 Ctrl+S를 누르면 원본에 저장합니다. 사본은 Alt+V로 저장하세요.</p><p>Ctrl+N을 누른 뒤 T를 누르면 표를 만듭니다. 표 테두리나 모서리를 끌어 크기를 바꾸세요.</p><p>F5 한 번은 회색 셀 선택, 두 번은 빨간 범위 확장, 세 번은 표 전체 선택입니다. 화살표로 이동하거나 확장하고 Esc로 해제합니다. F7은 칸, F8은 줄을 선택합니다.</p><p>셀 선택 후 H와 W는 높이와 너비 맞춤, M은 합치기, S는 병합 해제, P는 크기, C는 배경입니다.</p><p>복잡한 개체나 서식은 달라질 수 있습니다. 원본은 별도로 보관하세요.</p>',
+        '세종 도움말',
+        '<p>F7 편집 용지　Alt+T 문단 모양　Alt+L 글자 모양<br>Ctrl+N 다음 H 머리말 / 꼬리말<br>용지의 위·아래 여백을 두 번 눌러도 됩니다.</p><p>Alt+N 새 문서　Alt+O 불러오기<br>Alt+S 저장　Alt+V 다른 이름으로 저장<br>Ctrl+Z 되돌리기　Ctrl+Shift+Z 다시 실행</p><p>기존 파일에서 Ctrl+S를 누르면 원본에 저장합니다. 사본은 Alt+V로 저장하세요.</p><p>Ctrl+N을 누른 뒤 T를 누르면 표를 만듭니다. 표 테두리나 모서리를 끌어 크기를 바꾸세요.</p><p>셀을 드래그하거나 F5를 누르면 오른쪽에서 테두리와 배경을 바꿀 수 있습니다. F5 두 번은 범위 확장, 세 번은 표 전체 선택입니다. 화살표로 이동하거나 확장하고 Esc로 해제합니다. F7은 칸, F8은 줄을 선택합니다.</p><p>셀 선택 후 H와 W는 높이와 너비 맞춤, M은 합치기, S는 병합 해제, P는 크기, C는 테두리와 배경입니다.</p><p>복잡한 개체나 서식은 달라질 수 있습니다. 원본은 별도로 보관하세요.</p>',
       )
       break
     case 'about':
       modal(
-        '세종대왕 ' + __APP_VERSION__,
-        '<p>오프라인 HWPX 문서 편집기 · MIT License</p><p>문서는 이 기기에서만 처리합니다. 한글과컴퓨터와 독립된 오픈소스 프로젝트입니다.</p>',
+        '세종 ' + __APP_VERSION__,
+        '<p>개발자: NEWEASTART Co.</p><p>오프라인 HWPX 문서 편집기 · MIT License</p><p>문서는 이 기기에서만 처리합니다. 한글과컴퓨터와 독립된 오픈소스 프로젝트입니다.</p>',
       )
       break
     case 'license':

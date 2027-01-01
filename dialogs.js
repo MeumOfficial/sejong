@@ -1,4 +1,4 @@
-import { stock, nameOf } from './pages.js'
+import { stock, nameOf, bodyMargins } from './pages.js'
 const $ = (s) => document.querySelector(s)
 const esc = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const round = (x) => Math.round(x * 100) / 100
@@ -121,6 +121,7 @@ export function dialogs({
         right: '오른쪽',
         head: '머리말',
         foot: '꼬리말',
+        gutter: '제본',
       })
         .map(([id, name]) => num(id, name, p[id], 0, 250, 'mm'))
         .join(''),
@@ -128,11 +129,11 @@ export function dialogs({
     const preview =
       '<div class="paperPreview"><div id="mini"><div></div></div><small id="available"></small></div>'
     const get = () =>
-      Object.fromEntries(['top', 'bottom', 'left', 'right', 'head', 'foot'].map((k) => [k, number(k)]))
+      Object.fromEntries(['top', 'bottom', 'left', 'right', 'head', 'foot', 'gutter'].map((k) => [k, number(k)]))
     const update = () => {
       const w = number('pw'),
         h = number('ph'),
-        v = get()
+        v = bodyMargins(get())
       const scale = Math.min(132 / w, 123 / h)
       $('#mini').style.cssText =
         'width:' +
@@ -153,9 +154,7 @@ export function dialogs({
       const msg =
         w - v.left - v.right < 35 || h - v.top - v.bottom < 40
           ? '본문 너비 35 mm와 높이 40 mm 이상을 남겨 주세요.'
-          : v.top < v.head || v.bottom < v.foot
-            ? '머리말과 꼬리말 위치는 위·아래 여백 안으로 설정해 주세요.'
-            : ''
+          : ''
       $('.warn').textContent = msg
       return !msg
     }
@@ -189,7 +188,7 @@ export function dialogs({
         a +
           b +
           preview +
-          '<div class="tip">위쪽·아래쪽은 본문까지의 여백입니다. 머리말·꼬리말은 종이 끝에서 잰 거리입니다. 문서 전체에 적용합니다.</div>',
+          '<div class="tip">본문 위아래에는 용지 여백과 머리말·꼬리말 공간을 합산합니다. 제본 여백은 왼쪽에 더합니다.</div>',
         setup,
       )
     ) {
@@ -245,13 +244,13 @@ export function dialogs({
         p[k] = value(k + 'Text')
         p[k + 'Align'] = value(k + 'Align')
       }
-      if (p.header && p.top < 8) {
-        p.top = 12
+      if (p.header && p.top + p.head < 8) {
+        p.top = 6
         p.head = 6
         p.paperChanged = true
       }
-      if (p.footer && p.bottom < 8) {
-        p.bottom = 12
+      if (p.footer && p.bottom + p.foot < 8) {
+        p.bottom = 6
         p.foot = 6
         p.paperChanged = true
       }
@@ -289,7 +288,7 @@ export function dialogs({
         num('mb', '문단 아래', pt(s, 'marginBottom'), 0, 500),
     )
     const preview =
-      '<div id="paraPreview"><div>세종대왕 문서 편집기에서 문단의 모양을 확인합니다. 첫 줄과 다음 줄의 시작 위치를 비교해 보세요.</div><div>다음 문단입니다.</div></div>'
+      '<div id="paraPreview"><div>세종 문서 편집기에서 문단의 모양을 확인합니다. 첫 줄과 다음 줄의 시작 위치를 비교해 보세요.</div><div>다음 문단입니다.</div></div>'
     function pick() {
       return {
         textAlign: value('alignment'),
@@ -353,7 +352,7 @@ export function dialogs({
         list('level', '글자 위치', { baseline: '보통', super: '위 첨자', sub: '아래 첨자' }, sup),
     )
     const c =
-      '<div id="fontPreview">가나다 <span>세종대왕 123</span> 한글</div><div class="tip">글자 모양은 선택한 글자 또는 새로 입력할 글자에, 줄 간격은 해당 문단에 적용됩니다.</div>'
+      '<div id="fontPreview">가나다 <span>세종 123</span> 한글</div><div class="tip">글자 모양은 선택한 글자 또는 새로 입력할 글자에, 줄 간격은 해당 문단에 적용됩니다.</div>'
     const update = () => {
       const preview = $('#fontPreview span')
       Object.assign(preview.style, {

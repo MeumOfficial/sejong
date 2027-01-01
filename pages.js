@@ -11,18 +11,29 @@ export const stock = {
 export const defaultPage = {
   width: 210,
   height: 297,
-  left: 22.75,
-  right: 22.75,
-  top: 20,
-  bottom: 20,
-  head: 9,
-  foot: 9,
+  left: 20,
+  right: 20,
+  top: 15,
+  bottom: 15,
+  head: 10,
+  foot: 10,
+  gutter: 0,
   header: '',
   footer: '',
   headerAlign: 'left',
   footerAlign: 'center',
   paperChanged: false,
   storyChanged: false,
+}
+// Keep the sample layout and the fallback for files without pagePr unchanged.
+export const legacyPage = {
+  ...defaultPage, left: 22.75, right: 22.75, top: 9, bottom: 9, head: 11, foot: 11,
+}
+export function bodyMargins(p) {
+  return {
+    top: p.top + p.head, bottom: p.bottom + p.foot,
+    left: p.left + p.gutter, right: p.right,
+  }
 }
 export function nameOf(p) {
   return (
@@ -32,6 +43,55 @@ export function nameOf(p) {
         Math.abs(stock[k][1] - Math.max(p.width, p.height)) < 0.4,
     ) || '직접 지정'
   )
+}
+
+// Screen paint only. HWPX serialization and format-copy read the original CSS color.
+function paperInk(ed, rule) {
+  const dark = document.documentElement.dataset.paper === 'dark'
+  const paper = dark ? [37, 38, 40] : [255, 255, 255]
+  const ink = dark ? [237, 237, 237] : [0, 0, 0]
+  const rgb = (css) => css.match(/[\d.]+/g).slice(0, 3).map(Number)
+  const luminance = (c) => c.reduce((sum, v, i) => {
+    const s = v / 255
+    return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+  }, 0)
+  function readable(fg, bg) {
+    const y = luminance(bg)
+    const passes = (c) => {
+      const x = luminance(c)
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 4.5
+    }
+    if (passes(fg)) return fg
+    // Move only low-contrast ink toward white or black, keeping its hue.
+    const target = y > 0.179 ? 0 : 255
+    for (let i = 1; i <= 20; i++) {
+      const mixed = fg.map((channel) => Math.round(channel + (target - channel) * i / 20))
+      if (passes(mixed)) return mixed
+    }
+    return [target, target, target]
+  }
+  const paint = (selector, color) => {
+    const css = 'rgb(' + color.join(',') + ')'
+    rule(selector, '-webkit-text-fill-color:' + css + ';caret-color:' + css)
+  }
+  paint('#editor:not([data-selection])', ink)
+  rule('#editor[data-selection]', '-webkit-text-fill-color:rgb(' + ink.join(',') + ')')
+  function visit(parent, path, background, inherited) {
+    let i = 0
+    for (const el of parent.children) {
+      const selector = path + '>:nth-child(' + ++i + ')'
+      let bg = background, color = inherited
+      if (el.style.color || el.style.backgroundColor || el.matches('font[color], .object')) {
+        const style = getComputedStyle(el)
+        if (style.backgroundColor !== 'rgba(0, 0, 0, 0)') bg = rgb(style.backgroundColor)
+        const original = rgb(style.color)
+        color = dark ? readable(original, bg) : original
+        if (color.join() !== inherited.join()) paint(selector, color)
+      }
+      if (el.childElementCount) visit(el, selector, bg, color)
+    }
+  }
+  visit(ed, '#editor', paper, ink)
 }
 export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
   const sheets = document.createElement('div')
@@ -50,6 +110,7 @@ export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
     style.sheet.insertRule(selector + '{' + props + '}', style.sheet.cssRules.length)
   const display = (text, n) => text.replaceAll('{쪽}', String(n)).replaceAll('{전체}', String(state.count))
   function printing(p) {
+    const margin = bodyMargins(p)
     const boxes = ['header', 'footer']
       .map((which, i) => {
         if (!p[which]) return ''
@@ -76,13 +137,13 @@ export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
       'mm ' +
       p.height +
       'mm;margin:' +
-      p.top +
+      margin.top +
       'mm ' +
-      p.right +
+      margin.right +
       'mm ' +
-      p.bottom +
+      margin.bottom +
       'mm ' +
-      p.left +
+      margin.left +
       'mm;' +
       boxes +
       '}'
@@ -124,10 +185,11 @@ export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
       state.width = p.width * mm
       state.height = p.height * mm
       state.pitch = state.height + 22
-      const L = p.left * mm,
-        R = p.right * mm,
-        T = p.top * mm,
-        B = p.bottom * mm
+      const margin = bodyMargins(p)
+      const L = margin.left * mm,
+        R = margin.right * mm,
+        T = margin.top * mm,
+        B = margin.bottom * mm
       const cap = state.height - T - B,
         pitch = state.pitch
       for (const [k, n] of Object.entries({
@@ -137,8 +199,8 @@ export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
         pr: R,
         pt: T,
         pb: B,
-        hd: p.head * mm,
-        ft: p.foot * mm,
+        hd: p.top * mm,
+        ft: p.bottom * mm,
       }))
         paper.style.setProperty('--' + k, n + 'px')
       style.textContent = '/* flow */'
@@ -268,6 +330,7 @@ export function createPages({ ed, paper, scroll, zoom, onUpdate }) {
       for (const [offset, selectors] of byOffset)
         rule(selectors.join(','), 'position:relative;top:' + offset + 'px')
       state.count = page + 1
+      paperInk(ed, rule)
       paper.style.height = page * pitch + state.height + 'px'
       paint()
       onUpdate()
