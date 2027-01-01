@@ -26,6 +26,20 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: node --test scripts/plan.test.mjs
+      - name: Install Poppler for PDF print comparisons
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/poppler.zip"
+          Invoke-WebRequest 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0') {
+            throw 'Unexpected Poppler archive'
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP/poppler"
+          $tool = Get-ChildItem "$env:RUNNER_TEMP/poppler" -Filter pdftoppm.exe -Recurse |
+            Select-Object -First 1
+          if (!$tool) { throw 'pdftoppm.exe not found' }
+          & $tool.FullName -v
+          $tool.DirectoryName >> $env:GITHUB_PATH
       - name: Build and publish missing versions
         shell: pwsh
         env:
