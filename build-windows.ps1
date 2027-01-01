@@ -12,8 +12,8 @@ node build.mjs $Version
 if ($LASTEXITCODE -ne 0){throw "HTML build failed"}
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $lib="$Sdk\lib\net462\Microsoft.Web.WebView2"
-$exe="dist\세종대왕.exe"
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" /win32icon:sejong.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/reference:$lib.Core.dll" "/reference:$lib.WinForms.dll" "/resource:$lib.Core.dll,Microsoft.Web.WebView2.Core" "/resource:$lib.WinForms.dll,Microsoft.Web.WebView2.WinForms" "/resource:$Sdk\build\native\x64\WebView2Loader.dll,Loader" "/resource:dist\세종대왕.html,App" Desktop.cs dist\Version.cs
+$exe="dist\세종.exe"
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" /win32icon:sejong.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Net.Http.dll "/reference:$lib.Core.dll" "/reference:$lib.WinForms.dll" "/resource:$lib.Core.dll,Microsoft.Web.WebView2.Core" "/resource:$lib.WinForms.dll,Microsoft.Web.WebView2.WinForms" "/resource:$Sdk\build\native\x64\WebView2Loader.dll,Loader" "/resource:dist\세종.html,App" Desktop.cs Update.cs dist\Version.cs
 if ($LASTEXITCODE -ne 0){throw "Windows build failed"}
 Copy-Item -LiteralPath $exe -Destination 'dist/Sejong.exe' -Force
 Get-Item -LiteralPath $exe | Select-Object Name,Length

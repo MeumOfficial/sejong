@@ -1,14 +1,16 @@
-import { defaultPage } from './pages.js'
+import { defaultPage, legacyPage } from './pages.js'
 import { loadPicture, pictureWriter } from './picture-format.js'
 import { readBorders } from './cell-inspector.js'
 import { grid } from './table.js'
-import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
+import { unzipSync, strFromU8, strToU8 } from 'fflate'
+import { securePackage } from './security.js'
 import skeleton from './Skeleton.hwpx'
 
 const ns = {
   hp: 'http://www.hancom.co.kr/hwpml/2011/paragraph',
   hh: 'http://www.hancom.co.kr/hwpml/2011/head',
   hc: 'http://www.hancom.co.kr/hwpml/2011/core',
+  opf: 'http://www.idpf.org/2007/opf/',
 }
 const children = (el, tag) => [...el.children].filter((n) => n.localName === tag)
 const all = (el, tag) => (el ? [...el.getElementsByTagNameNS('*', tag)] : [])
@@ -32,23 +34,28 @@ function parse(bytes) {
   return doc
 }
 // Keep all package entries so unedited binary objects and document metadata survive.
-function unpack(bytes) {
+export function unzipHwpx(bytes) {
+  const seen = new Set()
   let total = 0,
     count = 0
   const files = unzipSync(bytes, {
     filter(f) {
       if (
-        ++count > 4000 ||
+        seen.has(f.name) || ++count > 4000 ||
         (total += f.originalSize) > 160 * 1024 * 1024 ||
         f.originalSize > 65 * 1024 * 1024 ||
         /(^|\/|\\)\.\.(\/|\\)|^[/\\]|^__proto__$/.test(f.name)
       )
         throw Error('ZIP')
+      seen.add(f.name)
       return true
     },
   })
   if (Object.keys(files).some((k) => /signatures?\.xml$|encryption\.xml$/i.test(k)))
     throw Error('서명 또는 암호 문서')
+  return files
+}
+function unpack(files) {
   const head = parse(files['Contents/header.xml'])
   const manifest = parse(files['Contents/content.hpf'])
   const hrefs = new Map(
@@ -76,13 +83,36 @@ function unpack(bytes) {
     throw Error('HWPX')
   return { files, head, manifest, hrefs, sections, refs: [], complex: sections.length > 1 }
 }
-export function readHwpx(bytes) {
-  const doc = unpack(bytes),
-    { head, sections, files, refs } = doc
+// Keep private fields out of the editable DOM. Only the original package
+// contains the native field data. Never export a flattened copy of it.
+function maskPrivateFields(xml, masks) {
+  if (!all(xml, 'fieldBegin').some(el => attr(el, 'type') === 'PRIVATE_INFO')) return
+  const stack = []
+  for (const el of xml.getElementsByTagName('*')) {
+    if (el.localName === 'fieldBegin') {
+      if (attr(el, 'type') === 'PRIVATE_INFO') {
+        if (!stack.length) masks.set(el, 'start')
+        stack.push(attr(el, 'id'))
+      } else if (stack.length) stack.push(attr(el, 'id'))
+    } else if (el.localName === 'fieldEnd' && stack.length) {
+      const ref = attr(el, 'beginIDRef')
+      if (!ref || ref === stack.at(-1)) stack.pop()
+      masks.set(el, 'end')
+    } else if (stack.length && ['t', 'pic', 'autoNum'].includes(el.localName)) {
+      masks.set(el, 'hidden')
+    }
+  }
+}
+export function readHwpx(files) {
+  const doc = unpack(files),
+    { head, sections, refs } = doc
+  const masks = new Map()
+  for (const section of sections) maskPrivateFields(section.xml, masks)
+  doc.privateFields = masks.size > 0
   const chars = byID(head, 'charPr'),
     paras = byID(head, 'paraPr'),
     borders = byID(head, 'borderFill')
-  const p = (doc.page = { ...defaultPage })
+  const p = (doc.page = { ...legacyPage })
   const area = first(sections[0].xml, 'pagePr'),
     m = first(area, 'margin')
   const toMM = (u) => Math.round((u * 25.4) / 72) / 100
@@ -94,8 +124,9 @@ export function readHwpx(bytes) {
       r = toMM(+attr(m, 'right'))
     const head = toMM(+attr(m, 'header')),
       foot = toMM(+attr(m, 'footer'))
-    const top = toMM(+attr(m, 'top')) + head,
-      bottom = toMM(+attr(m, 'bottom')) + foot
+    const top = toMM(+attr(m, 'top')),
+      bottom = toMM(+attr(m, 'bottom')),
+      gutter = toMM(+attr(m, 'gutter', '0'))
     const width = landscape ? Math.max(w, h) : w,
       height = landscape ? Math.min(w, h) : h
     if (
@@ -103,19 +134,16 @@ export function readHwpx(bytes) {
       width <= 600 &&
       height >= 70 &&
       height <= 600 &&
-      width - l - r >= 35 &&
-      height - top - bottom >= 40 &&
-      Math.min(l, r, head, foot, top, bottom) >= 0
+      width - l - r - gutter >= 35 &&
+      height - top - bottom - head - foot >= 40 &&
+      Math.min(l, r, head, foot, top, bottom, gutter) >= 0
     )
       Object.assign(p, {
         width,
         height,
         left: l,
         right: r,
-        top: +top.toFixed(2),
-        bottom: +bottom.toFixed(2),
-        head: +(top - head).toFixed(2),
-        foot: +(bottom - foot).toFixed(2),
+        top, bottom, head, foot, gutter,
       })
   }
   for (const tag of ['header', 'footer']) {
@@ -130,7 +158,7 @@ export function readHwpx(bytes) {
       .map((para) =>
         [...para.getElementsByTagName('*')]
           .map((n) =>
-            n.localName === 't'
+            masks.has(n) ? '' : n.localName === 't'
               ? n.textContent
               : n.localName === 'autoNum' && attr(n, 'numType') === 'PAGE'
                 ? '{쪽}'
@@ -226,6 +254,16 @@ export function readHwpx(bytes) {
   }
   function control(x) {
     const tag = x.localName
+    if (doc.privateFields && tag === 'ctrl') {
+      if (masks.get(first(x, 'fieldBegin')) === 'start') {
+        const mask = html('span')
+        mask.className = 'object'
+        mask.title = '한글에서 보호한 글자'
+        mask.textContent = '*****'
+        return mask
+      }
+      if (masks.get(first(x, 'fieldEnd')) === 'end') return null
+    }
     if (tag === 'ctrl' && (first(x, 'header') || first(x, 'footer'))) return null
     if (tag === 'tbl') return renderTable(x)
     if (tag === 'secPr' || (tag === 'ctrl' && first(x, 'colPr'))) return null
@@ -234,7 +272,8 @@ export function readHwpx(bytes) {
       if (files[path] && /\.(png|jpe?g|bmp|gif|webp)$/i.test(path)) {
         const img = html('img')
         img.src = URL.createObjectURL(new Blob([files[path]]))
-        img.alt = '그림'
+        if (first(x, 'shapeComment')?.textContent === 'QR 코드') img.dataset.qr = 'true'
+        img.alt = img.dataset.qr ? 'QR 코드' : '그림'
         loadPicture(img, x)
         return link(img, x)
       }
@@ -268,6 +307,7 @@ export function readHwpx(bytes) {
     if (attr(p, 'pageBreak') === '1') el.className = 'pageBreak'
     for (const run of children(p, 'run')) {
       for (const x of run.children) {
+        if (masks.has(x)) continue
         if (x.localName === 't') {
           const span = html('span')
           runStyle(span, attr(run, 'charPrIDRef'))
@@ -456,9 +496,10 @@ function properties(head) {
   }
   return { char, para, border, storyPara }
 }
-export function writeHwpx(editor, source, name, layout = defaultPage) {
+export function writeHwpx(editor, source, name, layout = defaultPage, protection) {
+  if (source?.privateFields || source?.unsupportedWrite) throw Error('보호 설정을 유지하려면 한글에서 저장해 주세요.')
   const fresh = !source
-  const doc = source || unpack(Uint8Array.from(atob(skeleton), (x) => x.charCodeAt(0)))
+  const doc = source || unpack(unzipHwpx(Uint8Array.from(atob(skeleton), (x) => x.charCodeAt(0))))
   const { sections, refs } = doc,
     head = doc.head.cloneNode(true),
     manifest = doc.manifest.cloneNode(true)
@@ -468,6 +509,21 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
   const unchanged = (el) => ref(el)?.markup === el.outerHTML
   let serial = Date.now() % 1000000000
   const nextID = () => ++serial
+  let qrNumber = 0
+  function embedQr(img) {
+    const base64 = img.src.split(',')[1]
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    let id, path
+    do {
+      id = 'sejongQR' + ++qrNumber
+      path = 'BinData/' + id + '.png'
+    } while (doc.hrefs.has(id) || files[path])
+    const items = first(manifest, 'manifest')
+    if (!items) throw Error('문서에 그림을 등록할 수 없습니다.')
+    files[path] = bytes
+    items.append(make(manifest, 'item', { id, href: path, 'media-type': 'image/png', isEmbeded: 1 }, 'opf'))
+    return id
+  }
   const picture = pictureWriter({ files, manifest, hrefs: doc.hrefs, nextID, make, attrs })
   const sectionEls = [...editor.children].filter((x) => x.tagName === 'SECTION')
   if (
@@ -492,15 +548,14 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
         height: unit(Math.max(p.width, p.height)),
         landscape: land ? 'NARROWLY' : 'WIDELY',
       })
-      const head = Math.max(0, p.top - p.head),
-        foot = Math.max(0, p.bottom - p.foot)
       attrs(m, {
         left: unit(p.left),
         right: unit(p.right),
-        top: unit(p.top - head),
-        bottom: unit(p.bottom - foot),
-        header: unit(head),
-        footer: unit(foot),
+        top: unit(p.top),
+        bottom: unit(p.bottom),
+        header: unit(p.head),
+        footer: unit(p.foot),
+        gutter: unit(p.gutter),
       })
     }
     const stories = all(xml, 'ctrl').filter(
@@ -517,8 +572,8 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
           vertAlign: tag === 'header' ? 'TOP' : 'BOTTOM',
           linkListIDRef: 0,
           linkListNextIDRef: 0,
-          textWidth: unit(layout.width - layout.left - layout.right),
-          textHeight: unit(tag === 'header' ? layout.top : layout.bottom),
+          textWidth: unit(layout.width - layout.left - layout.right - layout.gutter),
+          textHeight: unit(tag === 'header' ? layout.top + layout.head : layout.bottom + layout.foot),
           hasTextRef: 0,
           hasNumRef: 0,
         }),
@@ -553,6 +608,43 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
       return ctrl
     }
     const seen = new Set()
+    function qrPicture(img) {
+      const id = embedQr(img)
+      const length = Math.max(1, img.width) * 75
+      const native = (img.naturalWidth || img.width) * 75
+      const scale = length / native
+      const size = { width: length, height: length }
+      const zero = { left: 0, right: 0, top: 0, bottom: 0 }
+      const core = (tag, values) => make(xml, tag, values, 'hc')
+      const picture = node('pic', {
+        id: nextID(), zOrder: qrNumber, numberingType: 'PICTURE', textWrap: 'TOP_AND_BOTTOM',
+        textFlow: 'BOTH_SIDES', lock: 0, dropcapstyle: 'None', href: '', groupLevel: 0,
+        instid: nextID(), reverse: 0,
+      })
+      const render = node('renderingInfo')
+      const matrix = (tag, k = 1) => core(tag, { e1:k, e2:0, e3:0, e4:0, e5:k, e6:0 })
+      render.append(matrix('transMatrix'), matrix('scaMatrix', scale), matrix('rotMatrix'))
+      const rect = node('imgRect')
+      rect.append(core('pt0', {x:0,y:0}), core('pt1', {x:native,y:0}),
+        core('pt2', {x:native,y:native}), core('pt3', {x:0,y:native}))
+      const comment = node('shapeComment')
+      comment.textContent = 'QR 코드'
+      picture.append(
+        node('offset', {x:0,y:0}), node('orgSz', {width:native,height:native}), node('curSz', size),
+        node('flip', {horizontal:0,vertical:0}),
+        node('rotationInfo', {angle:0,centerX:Math.round(length/2),centerY:Math.round(length/2),rotateimage:1}),
+        render, rect, node('imgClip', {left:0,right:native,top:0,bottom:native}), node('inMargin', zero),
+        node('imgDim', {dimwidth:native,dimheight:native}),
+        core('img', {binaryItemIDRef:id,bright:0,contrast:0,effect:'REAL_PIC',alpha:0}),
+        node('effects'), node('sz', {...size,widthRelTo:'ABSOLUTE',heightRelTo:'ABSOLUTE',protect:0}),
+        node('pos', {
+          treatAsChar:1,affectLSpacing:0,flowWithText:1,allowOverlap:0,holdAnchorAndSO:0,
+          vertRelTo:'PARA',horzRelTo:'COLUMN',vertAlign:'TOP',horzAlign:'LEFT',vertOffset:0,horzOffset:0,
+        }),
+        node('outMargin', zero), comment,
+      )
+      return picture
+    }
     function table(t) {
       const orig = ref(t)?.xml
       if (orig && unchanged(t)) return orig.cloneNode(true)
@@ -728,6 +820,10 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
           if (n.nextSibling) text('\n', n.parentElement)
           return
         }
+        if (!n.dataset.picture && n.matches('img[data-qr]') && n.src.startsWith('data:image/png;base64,')) {
+          run(0).append(qrPicture(n), node('t'))
+          return
+        }
         if (n.tagName === 'IMG') {
           run(0).append(picture(n, ref(n)?.xml, xml), node('t'))
           return
@@ -814,8 +910,5 @@ export function writeHwpx(editor, source, name, layout = defaultPage) {
       .replaceAll('\n', '\r\n')
       .slice(0, 8000),
   )
-  // OWPML expects the first entry to be an uncompressed mimetype.
-  const mime = files.mimetype || strToU8('application/hwp+zip')
-  delete files.mimetype
-  return zipSync({ mimetype: [mime, { level: 0 }], ...files }, { level: 5 })
+  return securePackage(files, protection)
 }
