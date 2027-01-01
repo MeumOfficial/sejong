@@ -12,6 +12,27 @@ concurrency:
 permissions:
   contents: write
 jobs:
+  # Backfill the latest stable release when its original build predates MSI packaging.
+  installer:
+    if: github.repository == 'MeumOfficial/sejong' && github.ref == 'refs/heads/dev'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Supply missing Windows installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = gh api repos/MeumOfficial/sejong/releases/latest | ConvertFrom-Json
+          if ($release.assets.name -contains 'SejongSetup.msi') { return }
+          $tag = $release.tag_name
+          if ($tag -notmatch '^v[1-9]\d*\.\d+\.0$') { throw 'Unexpected stable tag' }
+          gh release download $tag -p Sejong.exe -p SHA256SUMS.txt -D dist/stable
+          ./scripts/build-installer.ps1 -Folder dist/stable -Version $tag.Substring(1)
+          gh release upload $tag dist/stable/SejongSetup.msi dist/stable/SejongSetup.msi.sha256
   publish:
     if: github.repository == 'MeumOfficial/sejong' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     runs-on: windows-2025

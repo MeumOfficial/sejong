@@ -40,7 +40,10 @@ foreach ($item in $pending) {
         if (Test-Path -LiteralPath 'theme-test.mjs') { node theme-test.mjs }
         $digest = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         "$digest  Sejong.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
-        if (!$item.dev) { $v | Set-Content dist/version.txt -Encoding ascii -NoNewline }
+        if (!$item.dev) {
+            $v | Set-Content dist/version.txt -Encoding ascii -NoNewline
+            & "$PSScriptRoot/build-installer.ps1" -Folder dist -Version $v
+        }
         if ($DryRun) { Write-Host "$tag verified $digest"; continue }
         $channel = if ($item.dev) { '개발판' } else { '정식판' }
         $argsList = @('release','create',$tag,'dist/Sejong.exe','dist/SHA256SUMS.txt',
@@ -48,7 +51,8 @@ foreach ($item in $pending) {
           '--notes',"Windows 10/11 x64용 $channel · Sejong.exe를 내려받아 실행하세요. Microsoft Edge WebView2 런타임이 필요합니다.`n`n[이 버전의 변경 사항](https://github.com/$env:GH_REPO/commit/$sha) · [사용 방법](https://github.com/$env:GH_REPO/blob/$sha/README.md)")
         if ($item.dev) { $argsList += @('--prerelease','--latest=false') }
         else {
-            $argsList += 'dist/version.txt'
+            $argsList += @('dist/version.txt','dist/SejongSetup.msi','dist/SejongSetup.msi.sha256')
+            $argsList[$argsList.IndexOf('--notes')+1] = "Windows 10/11 x64용 설치 파일은 SejongSetup.msi입니다. 설치 후 시작 메뉴에서 세종을 실행하세요. 설치 없이 사용하려면 Sejong.exe를 선택하세요. Microsoft Edge WebView2 런타임이 필요합니다.`n`n[변경 사항](https://github.com/$env:GH_REPO/commit/$sha) · [사용 방법](https://github.com/$env:GH_REPO/blob/$sha/README.md)"
             $argsList += $(if ($v -eq $latest) { '--latest' } else { '--latest=false' })
         }
         $env:GH_TOKEN = $token

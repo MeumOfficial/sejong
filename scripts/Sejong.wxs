@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="세종" Manufacturer="NEWEASTART Co." Version="$(Version)"
+           Language="1042" Codepage="949" Scope="perUser"
+           UpgradeCode="803AC0AE-23C5-48E2-93DC-48493C1766DC">
+    <SummaryInformation Codepage="949" />
+    <MajorUpgrade DowngradeErrorMessage="더 최근 버전의 세종이 설치되어 있습니다." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="Sejong.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Sejong.ico" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLDIR" Name="Sejong">
+          <Component Id="Editor" Guid="93041243-594D-4B1B-80DF-84C3247B82E9">
+            <File Id="EditorExe" Source="$(Editor)" Name="Sejong.exe" />
+            <RegistryValue Root="HKCU" Key="Software\NEWEASTART\Sejong" Name="InstalledVersion"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="세종"
+                      Target="[INSTALLDIR]Sejong.exe" WorkingDirectory="INSTALLDIR" Icon="Sejong.ico" />
+            <RemoveFolder Id="CleanInstallDir" Directory="INSTALLDIR" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main"><ComponentRef Id="Editor" /></Feature>
+  </Package>
+</Wix>
