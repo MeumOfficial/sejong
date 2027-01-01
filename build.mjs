@@ -29,15 +29,25 @@ const result = await build({
   legalComments: 'inline',
 })
 const html = txt('index.html')
-  .replace('/*STYLE*/', () => txt('app.css'))
+  .replace('/*STYLE*/', () => txt('app.css') + '\n' + txt('picture.css') + '\n' + txt('reader.css'))
   .replace('/*SCRIPT*/', () => result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'))
   .replace('<!--LICENSES-->', () =>
-    [txt('LICENSE'), txt('NOTICE.txt')].join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+    [txt('LICENSE'), txt('NOTICE.txt'), 'uqr 0.1.2', txt('third_party/uqr-LICENSE.txt')]
+      .join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
   )
-write(dist + '/세종대왕.html', html)
+write(dist + '/세종.html', html)
 const files = [
   'app.js',
+  'reader.js',
+  'reader.css',
+  'reader-test.mjs',
+  'pictures.js',
+  'picture-format.js',
+  'picture.css',
+  'picture-test.mjs',
   'hwpx.js',
+  'security.js',
+  'security-test.mjs',
   'index.html',
   'app.css',
   'build.mjs',
@@ -48,12 +58,16 @@ const files = [
   'scripts/plan.mjs',
   'scripts/plan.test.mjs',
   'scripts/publish.ps1',
+  'scripts/update-test.ps1',
+  'scripts/package-msix.ps1',
+  'STORE_PREPARATION.md',
   '.github/workflows/release.yml',
   'MAJOR',
   'AGENTS.md',
   '.gitignore',
   '.gitattributes',
   'docs/index.html',
+  'docs/privacy.html',
   'docs/.nojekyll',
   'docs/editor.png',
   'LICENSE',
@@ -61,15 +75,26 @@ const files = [
   'Skeleton.hwpx',
   'test.mjs',
   'layout-test.mjs',
+  'theme-test.mjs',
+  'tabs-test.mjs',
+  'update-test.mjs',
+  'margins-test.mjs',
+  'qr-test.mjs',
+  'qr.js',
+  'third_party/uqr.mjs',
+  'third_party/uqr-LICENSE.txt',
   'table.js',
+  'cell-inspector.js',
+  'cells-test.mjs',
   'pages.js',
   'dialogs.js',
   'keys.js',
   'Desktop.cs',
+  'Update.cs',
   'build-windows.ps1',
   'sejong.ico',
 ]
 const src = {}
 for (const name of files) src['sejong/' + name] = new Uint8Array(read(name))
-write(dist + '/세종대왕-소스.zip', zipSync(src))
-console.log('세종대왕.html', Buffer.byteLength(html), 'bytes')
+write(dist + '/세종-소스.zip', zipSync(src))
+console.log('세종.html', Buffer.byteLength(html), 'bytes')

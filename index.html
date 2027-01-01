@@ -4,20 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>세종대왕</title>
+<title>세종</title>
 <style>/*STYLE*/</style>
 </head>
 <body>
 <header>
-  <div class="brand"><svg viewBox="0 0 32 34" width="28" height="31" fill="none" aria-hidden="true"><path fill="white" d="M4 5Q4 2 7 2H20L28 10V29Q28 32 25 32H7Q4 32 4 29Z"/><path fill="#9bdcff" d="M20 2V8Q20 10 22 10H28Z"/><path fill="#1063d3" d="M8 14l4 3 4-6 4 6 4-3-2 9H10zm2 11h12v2H10z"/></svg>세종대왕</div>
+  <div class="brand"><svg viewBox="0 0 32 34" width="28" height="31" fill="none" aria-hidden="true"><path fill="white" d="M4 5Q4 2 7 2H20L28 10V29Q28 32 25 32H7Q4 32 4 29Z"/><path fill="#9bdcff" d="M20 2V8Q20 10 22 10H28Z"/><path fill="#1063d3" d="M8 14l4 3 4-6 4 6 4-3-2 9H10zm2 11h12v2H10z"/></svg>세종</div>
   <div id="quick" class="row"></div>
-  <button id="filename" data-act="rename"><span></span><i data-icon="down"></i></button>
+  <div id="documents">
+    <div id="tabs" role="tablist" aria-label="열린 문서"></div>
+    <button data-act="new" title="새 문서 (Alt+N)" aria-label="새 탭"><i data-icon="plus"></i></button>
+    <button id="tabMenu" title="열린 문서 목록" aria-label="열린 문서 목록" hidden><i data-icon="down"></i></button>
+  </div>
+  <button id="update" hidden>업데이트</button>
   <div id="tools" class="row"></div>
 </header>
 <nav><div id="menus" class="row"></div><div id="mode" class="row"></div></nav>
 <div id="bar"><div id="format" class="row"></div></div>
 <main>
-  <div id="stage">
+  <div id="stage" role="tabpanel">
     <div id="horizontal"><div id="ruler"></div></div>
     <div id="vertical"><div id="vrule"></div></div>
     <div id="scroll">

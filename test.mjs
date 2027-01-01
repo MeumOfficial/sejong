@@ -15,7 +15,7 @@ try {
   })
   p.on('console', (m) => console.log(m.text().slice(0, 450)))
   p.on('dialog', (d) => d.accept())
-  const url = pathToFileURL(resolve('dist/세종대왕.html')).href
+  const url = pathToFileURL(resolve('dist/세종.html')).href
   const btn = (id) => p.locator('button[data-act="' + id + '"]').first()
   const doc = p.locator('#editor')
   const save = async (name) => {
@@ -189,7 +189,7 @@ try {
   await btn('new').click()
   await btn('size').click()
   await p.locator('#popup [data-value="14"]').click()
-  await p.keyboard.insertText('세종대왕 문서 편집')
+  await p.keyboard.insertText('세종 문서 편집')
   await p.keyboard.press('Control+a')
   await btn('italic').click()
   await btn('underline').click()
